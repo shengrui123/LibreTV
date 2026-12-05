@@ -151,6 +151,7 @@ export function PlayerShell({
   const formatRef = useRef<MediaFormat>('unknown');
   const volumeBoostRef = useRef<VolumeBoostHandle | null>(null);
   const [error, setError] = useState('');
+  const switchPromptShownRef = useRef(false);
   const [hint, setHint] = useState('');
   // 起播前的品牌占位图（沿用旧版 nomedia 素材），实际开始播放后隐藏
   const [showPoster, setShowPoster] = useState(true);
@@ -514,15 +515,7 @@ export function PlayerShell({
           break;
         }
         case 'switch-source': {
-          // 覆盖播放开始后的场景：起播失败走 setError 遮罩；
-          // 播放中失败走回调弹换源面板（父级未提供回调时同样 setError）
-          const message = `${describeHlsError(data.type, data.details)}：${decision.reason}`;
-          if (playbackStartedRef.current) {
-            showHint(message);
-            propsRef.current.onRequestSwitchSource?.(decision.reason);
-          } else {
-            setError(`视频加载失败，${message}，请尝试其他视频源`);
-          }
+          setError(`${describeHlsError(data.type, data.details)}：${decision.reason}`);
           break;
         }
       }
@@ -535,6 +528,7 @@ export function PlayerShell({
     mediaHealthyRef.current = true;
     playbackStartedRef.current = false;
     videoErrorRetryUsedRef.current = false;
+    switchPromptShownRef.current = false;
     restoredRef.current = false;
     lastPrefetchEnsureRef.current = 0;
     // 跳过片段按集重置：上一集已处理过不意味新一集也处理过
@@ -544,6 +538,7 @@ export function PlayerShell({
     endedRef.current = false;
     updateSkipPrompt(null);
     setUndoSkip(null);
+    recoveryRef.current?.dispose();
     recoveryRef.current = new PlaybackRecovery();
     // 换集时清掉上一集的预取窗口，避免带宽被旧集占用
     getVideoPrefetcher().stop();
@@ -1127,6 +1122,14 @@ export function PlayerShell({
     const player = art?.template?.$player;
     player?.classList.toggle('has-playback-error', !!error);
     if (error && art) { art.pause(); art.video.controls = false; }
+    if (error && !switchPromptShownRef.current) {
+      switchPromptShownRef.current = true;
+      const requestSwitch = propsRef.current.onRequestSwitchSource;
+      if (requestSwitch) {
+        if (art?.fullscreenWeb) art.fullscreenWeb = false;
+        requestSwitch(error);
+      }
+    }
     return () => { player?.classList.remove('has-playback-error'); };
   }, [error]);
 
@@ -1165,9 +1168,16 @@ export function PlayerShell({
         <div role="alert" className="absolute inset-0 z-[100] flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/95 px-5 py-8 text-center" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
 
           <p className="max-w-xl text-danger text-sm leading-relaxed">{error}</p>
-          <button className="btn-ghost text-xs min-h-11" onClick={() => location.reload()}>
-            重新加载
-          </button>
+          <div className="flex flex-wrap justify-center gap-2">
+            {onRequestSwitchSource && (
+              <button type="button" className="btn-primary text-xs min-h-11" onClick={() => onRequestSwitchSource(error)}>
+                切换资源
+              </button>
+            )}
+            <button type="button" className="btn-ghost text-xs min-h-11" onClick={() => location.reload()}>
+              重新加载
+            </button>
+          </div>
         </div>,
         artRef.current?.template?.$player ?? containerRef.current ?? document.body
       )}

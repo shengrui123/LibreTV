@@ -41,12 +41,14 @@ export function SwitchSourceModal({
   currentSourceKey,
   currentVodId,
   currentIndex,
+  failureReason,
   onClose,
 }: {
   currentTitle: string;
   currentSourceKey: string;
   currentVodId: string;
   currentIndex: number;
+  failureReason?: string;
   onClose: () => void;
 }) {
   const store = useAppStore();
@@ -281,6 +283,12 @@ export function SwitchSourceModal({
             <h2 className="text-lg font-semibold text-content truncate" title={currentTitle}>
               {currentTitle}
             </h2>
+            {failureReason && (
+              <div className="mb-1 text-sm text-danger" role="alert">
+                <p>当前资源播放失败，请选择其他资源。</p>
+                <p>{failureReason}</p>
+              </div>
+            )}
             <p className="text-xs text-faint">
               {phase === 'searching'
                 ? '正在搜索各资源...'

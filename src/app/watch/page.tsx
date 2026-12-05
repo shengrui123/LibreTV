@@ -151,7 +151,12 @@ function WatchContent() {
     controlsTimer.current = setTimeout(() => setControlsVisible(false), 3500);
   };
   useEffect(() => () => { if (controlsTimer.current) clearTimeout(controlsTimer.current); }, []);
-  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchReason, setSwitchReason] = useState<string | null>(null);
+  const openSwitchSource = useCallback((reason = '') => {
+    setEpisodeHost(null);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    setSwitchReason(reason);
+  }, []);
   const [skipPanelOpen, setSkipPanelOpen] = useState(false);
   // 播放器对外暴露的精确时间读取接口（「记录当前」用），随播放器卸载置空
   const playerApiRef = useRef<PlayerSkipApi | null>(null);
@@ -211,6 +216,13 @@ function WatchContent() {
     }
     return directUrl;
   }, [episodes, indexParam, directUrl]);
+
+  const missingPlaybackReason = !currentUrl && (detailQuery.isError || detailQuery.isSuccess)
+    ? (detailQuery.isError ? '当前资源加载失败' : '当前资源没有可用播放地址')
+    : '';
+  useEffect(() => {
+    if (verified && missingPlaybackReason) openSwitchSource(missingPlaybackReason);
+  }, [verified, sourceKey, vodId, missingPlaybackReason, openSwitchSource]);
 
   const currentIndex = useMemo(() => {
     if (episodes.length > 0) return Math.min(Math.max(indexParam, 0), episodes.length - 1);
@@ -395,7 +407,7 @@ function WatchContent() {
               <span className="hidden sm:inline">下载本集</span>
               <span className="sr-only sm:hidden">下载本集</span>
             </button>
-            <button className="btn-ghost btn-sm" onClick={() => setSwitchOpen(true)}>
+            <button className="btn-ghost btn-sm" onClick={() => openSwitchSource()}>
               切换资源
             </button>
           </div>
@@ -429,6 +441,7 @@ function WatchContent() {
                   onTimeUpdate={handleProgress}
                   onPause={handleProgress}
                   onEnded={handleEnded}
+                  onRequestSwitchSource={openSwitchSource}
                   hasPrevEpisode={currentIndex > 0}
                   hasNextEpisode={episodes.length > 0 && currentIndex < episodes.length - 1}
                   onPrevEpisode={() => goEpisode(currentIndex - 1)}
@@ -446,9 +459,12 @@ function WatchContent() {
                   {detailQuery.isLoading ? (
                     <Spinner size="lg" />
                   ) : (
-                    <p className="text-faint text-sm">
-                      {detailQuery.isError ? '视频加载失败，请尝试其他资源' : '无可用播放地址'}
-                    </p>
+                    <div className="flex flex-col items-center gap-3">
+                      <p className="text-faint text-sm">{missingPlaybackReason || '无可用播放地址'}</p>
+                      <button type="button" className="btn-primary btn-sm" onClick={() => openSwitchSource(missingPlaybackReason)}>
+                        切换资源
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -573,13 +589,14 @@ function WatchContent() {
             </p>
           </aside></div>, episodeHost)}
 
-      {switchOpen && (
+      {switchReason !== null && (
         <SwitchSourceModal
           currentTitle={videoTitle}
           currentSourceKey={sourceKey}
           currentVodId={vodId}
           currentIndex={currentIndex}
-          onClose={() => setSwitchOpen(false)}
+          failureReason={switchReason}
+          onClose={() => setSwitchReason(null)}
         />
       )}
     </div>
