@@ -249,7 +249,8 @@ export function SwitchSourceModal({
     }
     const targetIndex = currentIndex < c.episodes ? currentIndex : 0;
     onClose(); // 先关闭面板，避免路由参数变化后弹窗残留旧数据
-    router.push(
+    // Keep one history entry for playback so closing returns to its entry page.
+    router.replace(
       buildWatchUrl({
         sourceKey: c.source.key,
         vodId: c.result.vodId,
@@ -257,7 +258,8 @@ export function SwitchSourceModal({
         title: c.result.name || currentTitle,
         sourceUrl: c.source.url,
         detail: c.source.detail,
-      })
+      }),
+      { scroll: false }
     );
   };
 
