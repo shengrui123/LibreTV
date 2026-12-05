@@ -261,7 +261,6 @@ function HeaderInner({ showSearch = false, transparent = false, searchPage = fal
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-thin">
             <nav aria-label="主导航" className="flex flex-col gap-1">
               <SideLink href="/" icon="home" active={active === 'home'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>首页</SideLink>
-              <SideLink href="/?search=1" icon="search" active={active === 'search'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>搜索</SideLink>
               <SideLink href="/?browse=movie" icon="film" active={active === 'movie'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>电影</SideLink>
               <SideLink href="/?browse=tv" icon="tv" active={active === 'tv'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>剧集</SideLink>
             </nav>
