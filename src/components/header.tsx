@@ -265,7 +265,6 @@ function HeaderInner({ showSearch = false, transparent = false, searchPage = fal
               <SideLink href="/?browse=movie" icon="film" active={active === 'movie'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>电影</SideLink>
               <SideLink href="/?browse=tv" icon="tv" active={active === 'tv'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>剧集</SideLink>
               <SideLink href={shortDramaCategoryUrl('hongguo')} icon="film" active={browse === 'hongguo'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>红果短剧</SideLink>
-              <SideLink href={shortDramaCategoryUrl('huangguo')} icon="film" active={browse === 'huangguo'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>黄果短剧</SideLink>
             </nav>
             <div className="my-3 mx-2 h-px bg-line" />
             <div className="flex flex-col gap-0.5">

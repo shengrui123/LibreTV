@@ -1,5 +1,7 @@
 'use client';
 
+import type { PlaybackCheck } from './playback-fallback';
+
 import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, DoubanAbstract, DoubanItem, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult } from './types';
 
 /**
@@ -216,6 +218,16 @@ export const api = {
   hotList: (id: string, signal?: AbortSignal) => {
     const sp = new URLSearchParams({ id });
     return request<DoubanResponse>(`/api/hot-list?${sp.toString()}`, { signal });
+  },
+
+  playbackCheck: async (url: string, signal: AbortSignal): Promise<PlaybackCheck> => {
+    if (!/^https?:\/\//i.test(url)) return { status: 'unknown' };
+    try {
+      const params = new URLSearchParams({ url });
+      return await request<PlaybackCheck>('/api/playback-check?' + params, { signal });
+    } catch {
+      return { status: 'unknown' };
+    }
   },
 
   /** 换源：按标题跨源搜索并取详情，附带接口耗时（测速）；支持 signal 以便关闭弹窗时中止在途请求 */

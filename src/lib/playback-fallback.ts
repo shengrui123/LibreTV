@@ -1,3 +1,5 @@
+import type { MediaFormat } from './media-format';
+
 export type HlsEngine = 'native' | 'js';
 
 export function nextHlsConnection(url: string, engine: HlsEngine | null, supportsHlsJs: boolean) {
@@ -30,3 +32,10 @@ export function matchingEpisodeIndex(index: number, currentName: string | undefi
   }
   return index >= 0 && index < count ? index : undefined;
 }
+
+export type PlaybackCheck = {
+  status: 'reachable' | 'blocked' | 'unknown';
+  ms?: number;
+  httpStatus?: number;
+  format?: MediaFormat;
+};

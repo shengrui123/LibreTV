@@ -61,6 +61,7 @@ export interface PlayerSkipApi {
 
 interface PlayerShellProps {
   url: string;
+  formatHint?: MediaFormat;
   title: string;
   adFilter: boolean;
   autoplayNext: boolean;
@@ -118,6 +119,7 @@ interface PlayerShellProps {
 
 export function PlayerShell({
   url,
+  formatHint,
   title,
   adFilter,
   autoplayNext,
@@ -165,14 +167,14 @@ export function PlayerShell({
 
   // 始终持有最新 props/回调，避免重建播放器
   const propsRef = useRef({
-    url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
+    url, formatHint, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
     pendingStart, onPendingStart, onPlayerApi, onRecordSegment,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
     onPrevEpisode, onNextEpisode, onOpenEpisodes, onOpenOptions, hasPrevEpisode, hasNextEpisode,
   });
   propsRef.current = {
-    url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
+    url, formatHint, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
     pendingStart, onPendingStart, onPlayerApi, onRecordSegment,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
@@ -235,9 +237,9 @@ export function PlayerShell({
       maxMaxBufferLength: cacheEnabled ? 600 : 60,
       maxBufferSize: (cacheEnabled ? 90 : 30) * 1000 * 1000,
       maxBufferHole: 0.5,
-      fragLoadingMaxRetry: 6,
+      fragLoadingMaxRetry: 3,
       fragLoadingRetryDelay: 1000,
-      manifestLoadingMaxRetry: 3,
+      manifestLoadingMaxRetry: 1,
       manifestLoadingRetryDelay: 1000,
       startLevel: -1,
       abrEwmaDefaultEstimate: 500_000,
@@ -374,7 +376,7 @@ export function PlayerShell({
    * 自动改走同源 cookie 鉴权的 /api/proxy 重试一次。
    * 注意：不销毁 ArtPlayer，只销毁并重建 hls，从而保留网页全屏等播放器状态。
    */
-  const setupHls = (video: HTMLVideoElement, mediaUrl: string, allowProxyFallback: boolean, detected?: MediaFormat, preferHlsJs = false) => {
+  const setupHls = (video: HTMLVideoElement, mediaUrl: string, allowProxyFallback: boolean, detected?: MediaFormat, preferHlsJs = false, inspectFormat = false) => {
     const connectionId = ++connectionIdRef.current;
     hlsEngineRef.current = null;
     restoreCleanupRef.current?.();
@@ -428,10 +430,10 @@ export function PlayerShell({
 
     const format = detected ?? mediaFormat(mediaUrl);
     formatRef.current = format;
-    if (!detected && !['hls', 'dash'].includes(format) && /^https?:\/\//i.test(mediaUrl)) {
+    if (!detected && (format === 'unknown' || inspectFormat) && /^https?:\/\//i.test(mediaUrl)) {
       hls.destroy(); hlsRef.current = null;
       const controller = new AbortController(); otherEngineRef.current = () => controller.abort();
-      void fetch(`/api/media-format?${new URLSearchParams({ url: mediaUrl })}`, { signal: controller.signal }).then(async (response) => {
+      void fetch(`/api/media-format?${new URLSearchParams({ url: mediaUrl })}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]) }).then(async (response) => {
         const data = response.ok ? await response.json() : { format: 'unknown' };
         if (!controller.signal.aborted && currentMediaUrlRef.current === mediaUrl && video.isConnected) setupHls(video, mediaUrl, allowProxyFallback, data.format === 'unknown' ? (format === 'unknown' ? 'hls' : format) : data.format);
       }).catch(() => { if (!controller.signal.aborted && currentMediaUrlRef.current === mediaUrl) setupHls(video, mediaUrl, allowProxyFallback, format === 'unknown' ? 'hls' : format); });
@@ -569,7 +571,7 @@ export function PlayerShell({
   const loadEpisode = (targetUrl: string) => {
     if (!targetUrl) return;
     recoveryPositionRef.current = null;
-    setStartupAttempt(attempt => attempt + 1);
+    setStartupAttempt(0);
     mediaHealthyRef.current = true;
     playbackStartedRef.current = false;
     videoErrorRetryUsedRef.current = false;
@@ -591,7 +593,7 @@ export function PlayerShell({
     setShowPoster(true);
     const art = artRef.current;
     if (!art) return;
-    setupHls(art.video, targetUrl, true);
+    setupHls(art.video, targetUrl, true, propsRef.current.formatHint);
   };
 
   // —— 创建播放器（仅一次，挂载即创建） ——
@@ -714,7 +716,7 @@ export function PlayerShell({
       ],
       customType: {
         m3u8: (video: HTMLVideoElement, mediaUrl: string) => {
-          setupHls(video, mediaUrl, true);
+          setupHls(video, mediaUrl, true, propsRef.current.formatHint);
         },
       },
     });
@@ -887,7 +889,7 @@ export function PlayerShell({
       if (!playbackStartedRef.current && !videoErrorRetryUsedRef.current) {
         videoErrorRetryUsedRef.current = true;
         showHint('播放异常，正在重试...');
-        setupHls(art.video, currentMediaUrlRef.current, true);
+        setupHls(art.video, currentMediaUrlRef.current, true, undefined, false, true);
         return;
       }
       setError(formatFailure(formatRef.current));
@@ -1185,7 +1187,7 @@ export function PlayerShell({
       if (video && video.readyState >= 2) { setShowPoster(false); return; }
       if (video && recoverHls(video)) return;
       setError('视频未能开始播放，请重试或切换播放源。');
-    }, 18000);
+    }, startupAttempt === 0 ? 10000 : 8000);
     return () => window.clearTimeout(timer);
     // Playback functions read their latest state through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1326,7 +1328,11 @@ export function PlayerShell({
       {error && createPortal(
         <div role="alert" className="absolute inset-0 z-[100] flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/95 px-5 py-8 text-center" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
 
-          <p className="max-w-xl text-danger text-sm leading-relaxed">{error}</p>
+          <h2 className="text-lg font-semibold text-white">这条线路暂时无法播放</h2>
+          <details className="max-w-md text-xs text-white/60">
+            <summary className="cursor-pointer">错误详情</summary>
+            <p className="mt-2 leading-relaxed">{error}</p>
+          </details>
           <div className="flex flex-wrap justify-center gap-2">
             {onRequestSwitchSource && (
               <button type="button" className="btn-primary text-xs min-h-11" onClick={() => onRequestSwitchSource(error)}>

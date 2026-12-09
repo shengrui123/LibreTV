@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
 // 播放器（artplayer + hls.js）按需加载：拆出独立 chunk，不占首屏 First Load JS
 const PlayerShell = dynamic(() => import('@/components/player-shell').then((m) => m.PlayerShell), {
@@ -26,8 +26,10 @@ import { useToast } from '@/components/toast';
 import { enqueueDownload } from '@/components/download-manager';
 import { Icon } from '@/components/icon';
 import { useAuth } from '@/components/auth';
-import { resolveSource, useAppStore, isSourceDisabled, isInDisabledSubscription, readQuality } from '@/lib/store';
-import type { SourceConfig, VideoDetail } from '@/lib/types';
+import { resolveSource, useAppStore } from '@/lib/store';
+import type { VideoDetail } from '@/lib/types';
+import type { MediaFormat } from '@/lib/media-format';
+import { firstPlaybackSource } from '@/lib/playback-sources';
 import { qualityKey } from '@/lib/quality';
 import {
   clearProgress,
@@ -38,7 +40,7 @@ import {
   upsertHistory,
   db,
 } from '@/lib/db';
-import { buildWatchUrl, cn, isPlayableVodSource } from '@/lib/utils';
+import { buildWatchUrl, cn } from '@/lib/utils';
 
 /**
  * 播放页（唯一入口，替代旧版 watch.html → player.html 跳转链）。
@@ -65,6 +67,7 @@ function AutoResolve() {
   const selectedKeys = useAppStore((state) => state.selectedKeys);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const manualSourceRef = useRef(false);
+  const queryClient = useQueryClient();
   const [hydrated, setHydrated] = useState(useAppStore.persist.hasHydrated());
   useEffect(() => {
     const unsubscribe = useAppStore.persist.onFinishHydration(() => setHydrated(true));
@@ -79,7 +82,6 @@ function AutoResolve() {
   const vodId = params.get('id') || '';
   const sourceUrl = params.get('sourceUrl') || '';
   const detailUrl = params.get('detail') || '';
-  const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toLocaleLowerCase().replace(/第([一二三四五六七八九十]+)季/g, (_, n: string) => { const d: Record<string, number> = {一:1,二:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9}; const p=n.split('十'); return `第${p.length===2?(d[p[0]]||1)*10+(d[p[1]]||0):d[n]}季`; });
   const query = useQuery({
     queryKey: ['auto-play', title, episodeName, episodeNumber, index, sourceKey, vodId, sourceUrl, detailUrl, selectedKeys],
     enabled: !!verified && hydrated,
@@ -87,33 +89,20 @@ function AutoResolve() {
     queryFn: async ({ signal }) => {
       if (!title) throw new Error('缺少影片名称');
       const state = useAppStore.getState();
-      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
-      const hinted = sourceKey && vodId ? resolveSource(state, sourceKey, { url: sourceUrl || undefined, detail: detailUrl || undefined }) : undefined;
-      if (hinted && isPlayableVodSource(hinted) && !isSourceDisabled(state, hinted.key) && !isInDisabledSubscription(state, hinted.key) && !sources.some((source) => source.key === hinted.key)) sources.push(hinted);
-      if (!sources.length) throw new Error(state.builtinVodOnly ? '内置片源暂不可用，请稍后重试' : '请先在设置中添加并启用点播源');
-      const result = await api.search(title, sources, state.yellowFilter, { signal }).catch((error) => { if (signal.aborted || !hinted) throw error; return { list: [] }; });
-      const candidates: { source: SourceConfig; id: string }[] = result.list.filter((item) => normalize(item.name) === normalize(title) || (/第1季$/.test(normalize(title)) && normalize(item.name) === normalize(title).replace(/第1季$/, ''))).flatMap((item) => { const source = sources.find((entry) => entry.key === item.sourceKey); return source ? [{ source, id: item.vodId }] : []; });
-      if (hinted && vodId && sources.some((source) => source.key === hinted.key)) candidates.push({ source: hinted, id: vodId });
-      const unique = candidates.filter((candidate, i) => candidates.findIndex((other) => other.source.key === candidate.source.key && other.id === candidate.id) === i);
-      const probes = await Promise.all(unique.map(async (candidate) => {
-        const probe = await api.detailSpeed(candidate.id, candidate.source, signal);
-        if (!probe.ok || !probe.detail) return null;
-        const numberedIndex = episodeNumber ? probe.detail.episodeNames?.findIndex((name) => new RegExp(`^第0*${episodeNumber}[集期](?:上|$)`).test(name.trim())) ?? -1 : -1;
-        const namedIndex = episodeNumber ? numberedIndex : episodeName ? probe.detail.episodeNames?.findIndex((name) => normalize(name) === normalize(episodeName)) ?? -1 : index;
-        return namedIndex >= 0 && probe.detail.episodes[namedIndex] ? { ...candidate, index: namedIndex, ms: probe.ms } : null;
-      }));
-      const available = probes.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-      if (!available.length) throw new Error('没有找到这一集的播放资源');
-      const heights = new Map<string, number>();
-      for (const entry of available) { const height = readQuality(entry.source.key, entry.id)?.height; if (height) heights.set(`${entry.source.key}:${entry.id}`, height); }
-      const missing = available.filter((entry) => !heights.has(`${entry.source.key}:${entry.id}`));
-      try {
-        for (let i = 0; i < missing.length; i += 50) {
-          await api.qualityProbeStream(missing.slice(i, i + 50).map((entry) => ({ source: entry.source, id: entry.id })), (result) => { if (result.height) heights.set(`${result.sourceKey}:${result.vodId}`, result.height); }, signal);
-        }
-      } catch (error) { if (signal.aborted) throw error; }
-      const best = available.sort((a, b) => (heights.get(`${b.source.key}:${b.id}`) ?? 0) - (heights.get(`${a.source.key}:${a.id}`) ?? 0) || a.ms - b.ms)[0];
-      return buildWatchUrl({ sourceKey: best.source.key, vodId: best.id, index: best.index, title, sourceUrl: best.source.url, detail: best.source.detail });
+      const hinted = sourceKey && vodId
+        ? resolveSource(state, sourceKey, { url: sourceUrl || undefined, detail: detailUrl || undefined })
+        : undefined;
+      const best = await firstPlaybackSource({
+        title, index, episodeName, episodeNumber, signal,
+        preferred: hinted ? { source: hinted, id: vodId } : undefined,
+      });
+      if (!best || best.index === undefined || !best.detail) throw new Error('未找到能连接的播放线路');
+      queryClient.setQueryData(['detail', best.source.key, best.id, best.source.url], best.detail);
+      if (best.check.status === 'reachable' && best.check.format) {
+        queryClient.setQueryData(['playback-format', best.detail.episodes[best.index]], best.check.format);
+      }
+      return buildWatchUrl({ sourceKey: best.source.key, vodId: best.id, index: best.index,
+        title, sourceUrl: best.source.url, detail: best.source.detail });
     },
   });
   useEffect(() => {
@@ -133,6 +122,7 @@ function WatchContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const store = useAppStore();
+  const queryClient = useQueryClient();
   const { verified } = useAuth();
   const { toast } = useToast();
 
@@ -152,12 +142,22 @@ function WatchContent() {
   }, [episodeHost]);
   const [optionsHost, setOptionsHost] = useState<HTMLElement | null>(null);
   const [switchReason, setSwitchReason] = useState<string | null>(null);
+  const [failedByEpisode, setFailedByEpisode] = useState<Record<string, Set<string>>>({});
+  const failureKey = `${titleParam}:${indexParam}`;
+  const failedSources = failedByEpisode[failureKey];
+  const closeSwitchSource = useCallback(() => setSwitchReason(null), []);
   const openSwitchSource = useCallback((reason = '') => {
     setEpisodeHost(null);
     setOptionsHost(null);
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    if (reason && sourceKey) {
+      setFailedByEpisode(previous => ({
+        ...previous,
+        [failureKey]: new Set([...(previous[failureKey] ?? []), sourceKey]),
+      }));
+    }
     setSwitchReason(reason);
-  }, []);
+  }, [failureKey, sourceKey]);
   const [skipPanelOpen, setSkipPanelOpen] = useState(false);
   // 播放器对外暴露的精确时间读取接口（「记录当前」用），随播放器卸载置空
   const playerApiRef = useRef<PlayerSkipApi | null>(null);
@@ -379,6 +379,7 @@ function WatchContent() {
               {currentUrl ? (
                 <PlayerShell
                   url={currentUrl}
+                  formatHint={queryClient.getQueryData<MediaFormat>(['playback-format', currentUrl])}
                   title={videoTitle}
                   adFilter={store.adFilter}
                   autoplayNext={store.autoplayNext}
@@ -531,7 +532,8 @@ function WatchContent() {
           currentEpisodeName={detailQuery.data?.episodeNames?.[currentIndex]}
           getCurrentPosition={() => playerApiRef.current?.getCurrentTime()}
           failureReason={switchReason}
-          onClose={() => setSwitchReason(null)}
+          failedSources={failedSources}
+          onClose={closeSwitchSource}
         />
       )}
     </div>
