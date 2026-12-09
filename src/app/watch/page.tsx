@@ -17,7 +17,7 @@ const PlayerShell = dynamic(() => import('@/components/player-shell').then((m) =
   ),
 });
 import { EmptyState, LoadingState, Spinner } from '@/components/states';
-import { HONGGUO_SOURCE_KEY } from '@/lib/short-drama';
+import { HONGGUO_SOURCE_KEY, HUANGGUO_SOURCE_KEY } from '@/lib/short-drama';
 import { SwitchSourceModal } from '@/components/switch-source';
 import { SkipMarkPanel } from '@/components/skip-mark-panel';
 import { skipMarkKey, validateSegment, type SkipSegment } from '@/lib/skip-marks';
@@ -175,15 +175,19 @@ function WatchContent() {
 
   // 详情查询：无 id（纯直连链接分享）时跳过
   const isHongguo = sourceKey === HONGGUO_SOURCE_KEY;
+  const isHuangguo = sourceKey === HUANGGUO_SOURCE_KEY;
+  const isShortDrama = isHongguo || isHuangguo;
+  const adultFiltered = isHuangguo && store.yellowFilter;
   const detailQuery = useQuery({
     queryKey: ['detail', sourceKey, vodId, source?.url],
     queryFn: async ({ signal }): Promise<VideoDetail> => {
-      if (!isHongguo) return api.detail(vodId, source!, signal);
-      const response = await fetch('/api/hongguo?' + new URLSearchParams({ id: vodId }), { signal });
-      if (!response.ok) throw new Error('红果短剧详情暂时无法加载');
+      if (!isShortDrama) return api.detail(vodId, source!, signal);
+      const endpoint = isHuangguo ? '/api/huangguo?' : '/api/hongguo?';
+      const response = await fetch(endpoint + new URLSearchParams({ id: vodId }), { signal });
+      if (!response.ok) throw new Error('短剧详情暂时无法加载');
       return response.json();
     },
-    enabled: Boolean((source || isHongguo) && vodId && verified),
+    enabled: Boolean((source || isShortDrama) && vodId && verified && !adultFiltered),
     staleTime: 5 * 60_000,
   });
 
@@ -204,8 +208,8 @@ function WatchContent() {
     ? (detailQuery.isError ? '当前资源加载失败' : isHongguo ? '红果官网暂无可播放的公开分集' : '当前资源没有可用播放地址')
     : '';
   useEffect(() => {
-    if (verified && missingPlaybackReason && !isHongguo) openSwitchSource(missingPlaybackReason);
-  }, [verified, sourceKey, vodId, missingPlaybackReason, isHongguo, openSwitchSource]);
+    if (verified && missingPlaybackReason && !isShortDrama) openSwitchSource(missingPlaybackReason);
+  }, [verified, sourceKey, vodId, missingPlaybackReason, isShortDrama, openSwitchSource]);
 
   const currentIndex = useMemo(() => {
     if (episodes.length > 0) return Math.min(Math.max(indexParam, 0), episodes.length - 1);
@@ -347,7 +351,14 @@ function WatchContent() {
     );
   }
 
-  if (!source && !isHongguo) {
+  if (adultFiltered) {
+    return <div className="grid min-h-screen place-content-center gap-4 px-5 text-center">
+      <p>黄果短剧含成人内容，当前已开启成人内容过滤。</p>
+      <Link className="btn-ghost" href="/?browse=huangguo">返回短剧专区</Link>
+    </div>;
+  }
+
+  if (!source && !isShortDrama) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
         <div className="text-center max-w-md">

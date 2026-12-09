@@ -7,7 +7,7 @@ import { useAuth } from './auth';
 import { Cover } from './home-rows';
 import { EmptyState, ErrorState, LoadingState } from './states';
 import { Icon } from './icon';
-import { HONGGUO_SOURCE_KEY, SHORT_DRAMA_CATEGORIES, type ShortDramaCatalog, type ShortDramaCategory } from '@/lib/short-drama';
+import { HONGGUO_SOURCE_KEY, HUANGGUO_SOURCE_KEY, SHORT_DRAMA_CATEGORIES, type ShortDramaCatalog, type ShortDramaCategory } from '@/lib/short-drama';
 
 export function ShortDramaView({ category }: { category: ShortDramaCategory }) {
   const { checked, verified, openLogin } = useAuth();
@@ -58,8 +58,8 @@ export function ShortDramaView({ category }: { category: ShortDramaCategory }) {
         {(input || query) && <button type="button" className="btn-ghost btn-sm" onClick={clear}>清空</button>}
         <button type="submit" className="btn-ghost btn-sm">搜索</button>
       </form>
-      <p className="mb-4 text-sm text-muted">站内播放以红果官网公开的预览和分集为准。</p>
-      {!query && <h2 className="mb-4 text-xl font-semibold">新剧榜</h2>}
+      {category === 'hongguo' && <p className="mb-4 text-sm text-muted">站内播放以红果官网公开的预览和分集为准。</p>}
+      {!query && <h2 className="mb-4 text-xl font-semibold">{category === 'hongguo' ? '新剧榜' : '最新短剧'}</h2>}
       {catalog.isPending ? (
         <LoadingState label={query ? `正在搜索${title}` : `正在加载${title}`} />
       ) : !catalog.data ? (
@@ -77,7 +77,7 @@ export function ShortDramaView({ category }: { category: ShortDramaCategory }) {
                 <p className="mt-2 text-sm font-semibold sm:text-base">{item.title}</p>
                 {item.subtitle && <p className="mt-0.5 text-xs text-muted">{item.subtitle}</p>}
               </>;
-              const source = item.sourceKey ?? (category === 'hongguo' ? HONGGUO_SOURCE_KEY : '');
+              const source = item.sourceKey ?? (category === 'hongguo' ? HONGGUO_SOURCE_KEY : HUANGGUO_SOURCE_KEY);
               return (
                 <Link key={item.id} className={cardClass} prefetch={false}
                   href={'/watch?' + new URLSearchParams({ source, id: item.id, title: item.title })}>{content}</Link>

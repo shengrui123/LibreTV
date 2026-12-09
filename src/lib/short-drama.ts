@@ -3,6 +3,7 @@ export const SHORT_DRAMA_CATEGORIES = {
   huangguo: { title: '黄果短剧' },
 } as const;
 
+export const HUANGGUO_SOURCE_KEY = 'vod-huangguo';
 export const HONGGUO_SOURCE_KEY = 'vod-hongguo';
 
 export type ShortDramaCategory = keyof typeof SHORT_DRAMA_CATEGORIES;

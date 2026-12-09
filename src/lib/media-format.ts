@@ -20,6 +20,7 @@ export function mediaFormat(url: string, contentType = '', bytes?: Uint8Array): 
   if (mimes[mime]) return mimes[mime];
   try {
     const parsed = new URL(url, 'https://local.invalid');
+    if (parsed.pathname === '/api/huangguo-media' && url.startsWith('/api/')) return 'hls';
     if (parsed.pathname === '/api/hongguo-play' && url.startsWith('/api/')) return 'mp4';
     if (parsed.pathname === '/api/proxy' && parsed.searchParams.get('url')) return mediaFormat(parsed.searchParams.get('url')!);
     return extensions[parsed.pathname.split('.').pop()?.toLowerCase() || ''] || 'unknown';
