@@ -188,16 +188,17 @@ function WatchContent() {
   });
 
   const episodes = useMemo(() => detailQuery.data?.episodes ?? [], [detailQuery.data]);
+  const totalEpisodes = detailQuery.data?.totalEpisodes;
   const videoTitle = titleParam || detailQuery.data?.videoInfo?.title || '未知视频';
 
   // 当前播放地址：优先取剧集列表中的当前集，其次直连 URL 参数
   const currentUrl = useMemo(() => {
     if (episodes.length > 0) {
       const idx = Math.min(Math.max(indexParam, 0), episodes.length - 1);
-      return episodes[idx] || directUrl;
+      return episodes[idx] || (isHongguo ? '' : directUrl);
     }
     return directUrl;
-  }, [episodes, indexParam, directUrl]);
+  }, [episodes, indexParam, directUrl, isHongguo]);
 
   const missingPlaybackReason = !currentUrl && (detailQuery.isError || detailQuery.isSuccess)
     ? (detailQuery.isError ? '当前资源加载失败' : isHongguo ? '红果官网暂无可播放的公开分集' : '当前资源没有可用播放地址')
@@ -289,10 +290,10 @@ function WatchContent() {
 
   const handleEnded = useCallback(() => {
     if (vodId) clearProgress(sourceKey, vodId, currentIndex).catch(() => {});
-    if (store.autoplayNext && currentIndex < episodes.length - 1) {
+    if (store.autoplayNext && episodes[currentIndex + 1]) {
       autoNextTimer.current = setTimeout(() => goEpisode(currentIndex + 1), 800);
     }
-  }, [store.autoplayNext, currentIndex, episodes.length, goEpisode, sourceKey, vodId]);
+  }, [store.autoplayNext, currentIndex, episodes, goEpisode, sourceKey, vodId]);
 
   // 快捷键（Shift+I/O/S/E）记录片段：校验后写入
   const handleRecordSegment = useCallback(
@@ -323,18 +324,19 @@ function WatchContent() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (!e.altKey) return;
-      if (e.key === 'ArrowLeft' && currentIndex > 0) {
+      if (e.key === 'ArrowLeft' && currentIndex > 0 && episodes[currentIndex - 1]) {
         e.preventDefault();
         goEpisode(currentIndex - 1);
-      } else if (e.key === 'ArrowRight' && currentIndex < episodes.length - 1) {
+      } else if (e.key === 'ArrowRight' && Boolean(episodes[currentIndex + 1])) {
         e.preventDefault();
         goEpisode(currentIndex + 1);
       }
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [currentIndex, episodes.length, goEpisode]);
+  }, [currentIndex, episodes, goEpisode]);
 
+  const redOfficialLink = isHongguo && /^\d{1,30}$/.test(vodId) ? `https://hongguoduanju.com/player/${vodId}` : undefined;
   const orderedEpisodes = reversed ? [...episodes].map((_, i) => episodes.length - 1 - i) : episodes.map((_, i) => i);
 
   if (!verified) {
@@ -371,8 +373,8 @@ function WatchContent() {
         </button>
       </header>
       <main className="relative h-full w-full">
-              {isHongguo && /^\d{1,30}$/.test(vodId) && (
-                <a className="btn-ghost btn-sm absolute bottom-24 right-4 z-10" href={`https://hongguoduanju.com/player/${vodId}`} target="_blank" rel="noopener noreferrer">红果官网</a>
+              {redOfficialLink && (
+                <a className="btn-ghost btn-sm absolute bottom-24 right-4 z-10" href={redOfficialLink} target="_blank" rel="noopener noreferrer">{totalEpisodes && totalEpisodes > episodes.length ? `红果官网 · 共 ${totalEpisodes} 集` : '红果官网'}</a>
               )}
               {currentUrl ? (
                 <PlayerShell
@@ -398,8 +400,8 @@ function WatchContent() {
                   onPause={handleProgress}
                   onEnded={handleEnded}
                   onRequestSwitchSource={openSwitchSource}
-                  hasPrevEpisode={currentIndex > 0}
-                  hasNextEpisode={episodes.length > 0 && currentIndex < episodes.length - 1}
+                  hasPrevEpisode={currentIndex > 0 && Boolean(episodes[currentIndex - 1])}
+                  hasNextEpisode={Boolean(episodes[currentIndex + 1])}
                   onPrevEpisode={() => goEpisode(currentIndex - 1)}
                   onNextEpisode={() => goEpisode(currentIndex + 1)}
                   onQuality={(height) => {
@@ -497,15 +499,22 @@ function WatchContent() {
               )
             ) : (
               <div className="min-h-0 space-y-1 overflow-y-auto overscroll-contain scrollbar-thin p-0.5">
-                {orderedEpisodes.map((realIndex) => (
-                  <EpisodeButton
+                {orderedEpisodes.map((realIndex) => {
+                  const official = isHongguo && !episodes[realIndex] ? detailQuery.data?.episodeSiteLinks?.[realIndex] : undefined;
+                  return official ? (
+                    <a key={realIndex} className="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm hover:bg-white/10"
+                      href={official} target="_blank" rel="noopener noreferrer">
+                      <span>{detailQuery.data?.episodeNames?.[realIndex]}</span>
+                      <span className="text-faint">在官网观看</span>
+                    </a>
+                  ) : <EpisodeButton
                     key={realIndex}
                     index={realIndex}
                     name={detailQuery.data?.episodeNames?.[realIndex]}
                     active={realIndex === currentIndex}
                     onClick={() => { goEpisode(realIndex); setEpisodeHost(null); }}
-                  />
-                ))}
+                  />;
+                })}
               </div>
             )}
             <p className="hidden md:block text-[10px] text-faint mt-3 leading-relaxed">

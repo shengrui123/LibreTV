@@ -22,6 +22,7 @@ async function readPublicResponse(response: Response) {
 }
 
 const ORIGIN = 'https://hongguoduanju.com';
+const publicEpisodeId = /^(?:\d{1,30}|v1_[A-Za-z0-9_-]{16,80})$/;
 const UA = 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/122.0.0.0 Mobile Safari/537.36';
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 
@@ -166,19 +167,25 @@ async function publicSeries(id: string, signal: AbortSignal) {
 
 function publicEpisodeIds(detail: PublicCard) {
   const ids = Array.isArray(detail.vid_list)
-    ? [...new Set(detail.vid_list.filter((vid): vid is string => typeof vid === 'string' && /^\d{1,30}$/.test(vid)))] : [];
+    ? [...new Set(detail.vid_list.filter((vid): vid is string => typeof vid === 'string' && publicEpisodeId.test(vid)))] : [];
   const count = detail.accessible_episode_cnt;
-  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? ids.slice(0, count) : ids;
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? ids.slice(0, Math.min(count, 100)) : [];
 }
 
 export async function readHongguoPlaybackDetail(id: string, signal: AbortSignal): Promise<VideoDetail | null> {
   const page = await publicSeries(id, signal);
   if (!page) return null;
   const {detail} = page;
-  const count = Math.max(publicEpisodeIds(detail).length, page.publicPath ? 1 : 0);
+  const listed = publicEpisodeIds(detail);
+  const count = Math.max(listed.length, page.publicPath ? 1 : 0);
+  const indices = Array.from({ length: count }, (_, index) => index);
+  const checkable = indices.slice(0, 6);
+  const publicPaths = await Promise.all(checkable.map(index => resolveHongguoPublicVideo(id, index, signal).catch(() => undefined)));
   return {
-    episodes: Array.from({length:count}, (_, index) => '/api/hongguo-play?' + new URLSearchParams({id, index: String(index)})),
-    episodeNames: Array.from({length:count}, (_, index) => `第 ${index + 1} 集`),
+    totalEpisodes: Math.max(count, typeof detail.episode_cnt === 'number' ? detail.episode_cnt : 0),
+    episodes: indices.map(index => publicPaths[index] ? '/api/hongguo-play?' + new URLSearchParams({ id, index: String(index) }) : ''),
+    episodeNames: indices.map(index => `第 ${index + 1} 集`),
+    episodeSiteLinks: indices.map(index => ORIGIN + '/player/' + id + (listed[index] ? '/' + listed[index] : '')),
     videoInfo: { title: text(detail.series_name), desc: text(detail.series_intro), cover: image(detail.series_cover), sourceKey: HONGGUO_SOURCE_KEY, sourceName: '红果短剧' },
   };
 }

@@ -2,7 +2,7 @@ import { createDecipheriv } from 'node:crypto';
 import type { SourceConfig } from './types';
 
 export function usesBuiltinVod(): boolean {
-  return Boolean(process.env.BUILTIN_VOD_CIPHER || process.env.BUILTIN_VOD_KEY);
+  return Boolean(process.env.BUILTIN_VOD_CIPHER || process.env.BUILTIN_VOD_KEY || process.env.BUILTIN_WEBOX_ADAPTER_URL);
 }
 
 let cached: { cipher: string; key: string; sources: SourceConfig[] } | undefined;
@@ -40,8 +40,35 @@ function readSources(): SourceConfig[] {
   }
 }
 
+const adapterProviders = [
+  { id: '4k', name: '4K影视' },
+  { id: 'duboku', name: '独播库' },
+] as const;
+
+function readWeBoxAdapters(): SourceConfig[] {
+  const value = process.env.BUILTIN_WEBOX_ADAPTER_URL?.trim();
+  if (!value) return [];
+  try {
+    const endpoint = new URL(value);
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) return [];
+    return adapterProviders.map(({ id, name }) => {
+      const url = new URL(endpoint);
+      url.searchParams.set('source', id);
+      return { key: 'builtin_webox_' + id, name, url: url.href, isAdult: false };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function allBuiltinSources() {
+  const managed = readSources();
+  const existing = new Set(managed.map(source => source.key));
+  return [...managed, ...readWeBoxAdapters().filter(source => !existing.has(source.key))];
+}
+
 export function builtinVodDescriptors(): SourceConfig[] {
-  return readSources().map(publicVodSource);
+  return allBuiltinSources().map(publicVodSource);
 }
 
 export function publicVodSource(source: SourceConfig): SourceConfig {
@@ -54,7 +81,7 @@ export function resolveVodUpstream(source: SourceConfig | null | undefined): Sou
   if (!source || typeof source.key !== 'string') return;
   if (!usesBuiltinVod()) return typeof source.url === 'string' ? source : undefined;
   // Match existing history links only if they name the exact address of a configured source.
-  const upstream = readSources().find(item => item.key === source.key) ||
-    readSources().find(item => item.url === source.url);
+  const sources = allBuiltinSources();
+  const upstream = sources.find(item => item.key === source.key) || sources.find(item => item.url === source.url);
   return upstream;
 }

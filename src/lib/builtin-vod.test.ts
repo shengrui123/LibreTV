@@ -25,6 +25,17 @@ describe('built-in VOD inventory', () => {
     expect(resolveVodUpstream({ ...trusted, key: 'custom_1' })?.key).toBe(trusted.key);
   });
 
+  it('keeps configured WeBox adapters private and pins their source parameters', () => {
+    configure([trusted]);
+    vi.stubEnv('BUILTIN_WEBOX_ADAPTER_URL', 'https://adapter.example/api/vod');
+    expect(builtinVodDescriptors().map(source => source.key)).toEqual([
+      'builtin_sample', 'builtin_webox_4k', 'builtin_webox_duboku',
+    ]);
+    expect(builtinVodDescriptors().every(source => source.url === '')).toBe(true);
+    expect(resolveVodUpstream({ ...supplied, key: 'builtin_webox_4k' })?.url)
+      .toBe('https://adapter.example/api/vod?source=4k');
+  });
+
   it('rejects client addresses when one half of the managed configuration is missing', () => {
     vi.stubEnv('BUILTIN_VOD_CIPHER', 'configured');
     vi.stubEnv('BUILTIN_VOD_KEY', '');

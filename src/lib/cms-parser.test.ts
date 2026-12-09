@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cmsListUrl,
   extractEpisodesFromPlayUrl,
   extractM3u8FromText,
   filterAdultResults,
@@ -248,5 +249,13 @@ describe('filterRelevantResults', () => {
     expect(filterRelevantResults([
       { name: '10月17日 足球联赛' }, {}, { name: '' }, relevant,
     ], '赛博朋克：边缘行者 2')).toEqual([relevant]);
+  });
+});
+
+describe('cmsListUrl', () => {
+  it('preserves the configured adapter selector and replaces request parameters', () => {
+    const url = new URL(cmsListUrl('https://adapter.example/api/vod/?source=4k&ac=list', { wd: 'A & B', pg: '2' }));
+    expect(url.pathname).toBe('/api/vod');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ source: '4k', ac: 'videolist', wd: 'A & B', pg: '2' });
   });
 });

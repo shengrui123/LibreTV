@@ -289,3 +289,11 @@ export function filterRelevantResults<T extends { name?: string }>(items: T[], w
   if (!query) return items;
   return items.filter((item) => isRelevantPrepared(item.name || '', query));
 }
+
+export function cmsListUrl(base: string, params: Record<string, string>): string {
+  const url = new URL(base);
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  url.searchParams.set('ac', 'videolist');
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url.href;
+}

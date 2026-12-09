@@ -38,6 +38,7 @@ export default function HomePage() {
   );
 }
 
+const HuangguoView = dynamic(() => import('@/components/huangguo-view').then(mod => mod.HuangguoView));
 const ShortDramaView = dynamic(() => import('@/components/short-drama-view').then(mod => mod.ShortDramaView));
 
 function HomeContent() {
@@ -189,7 +190,7 @@ function HomeContent() {
         <Header />
         <main className="flex-1 w-full max-w-[1680px] mx-auto px-4 sm:px-8 lg:px-12 pt-6 sm:pt-10 pb-10">
           <h1 className="text-[34px] sm:text-5xl font-extrabold tracking-tight text-content mb-5">{SHORT_DRAMA_CATEGORIES[browse].title}</h1>
-          <ShortDramaView key={browse} category={browse} />
+          {browse === 'huangguo' ? <HuangguoView /> : <ShortDramaView key={browse} category={browse} />}
         </main>
       </div>
     );

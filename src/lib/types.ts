@@ -41,6 +41,8 @@ export interface VideoInfo {
 }
 
 export interface VideoDetail {
+  totalEpisodes?: number;
+  episodeSiteLinks?: string[];
   episodes: string[];
   episodeNames?: string[];
   videoInfo: VideoInfo;
