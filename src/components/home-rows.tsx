@@ -179,8 +179,28 @@ export function Row({
   children: ReactNode;
   className?: string;
 }) {
+  return (
+    <section className={cn('relative', className)}>
+      <h2 className="px-4 sm:px-8 lg:px-12 text-[16px] sm:text-[19px] font-bold text-content tracking-tight">
+        {href ? (
+          <Link href={href} className="inline-flex items-center gap-0.5 hover:opacity-80 transition-opacity">
+            {title}
+            <Icon name="chevronRight" className="w-4 h-4 text-faint" />
+          </Link>
+        ) : title}
+      </h2>
+      <CardScroller>{children}</CardScroller>
+    </section>
+  );
+}
+
+export function CardScroller({children, className, showArrows = false}: {
+  children: ReactNode;
+  className?: string;
+  showArrows?: boolean;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ start: true, end: false });
+  const [edges, setEdges] = useState({ start: true, end: true });
 
   const update = useCallback(() => {
     const el = scroller.current;
@@ -204,43 +224,31 @@ export function Row({
   };
 
   return (
-    <section className={cn('group/row relative', className)}>
-      <h2 className="px-4 sm:px-8 lg:px-12 text-[16px] sm:text-[19px] font-bold text-content tracking-tight">
-        {href ? (
-          <Link href={href} className="inline-flex items-center gap-0.5 hover:opacity-80 transition-opacity">
-            {title}
-            <Icon name="chevronRight" className="w-4 h-4 text-faint" />
-          </Link>
-        ) : (
-          title
-        )}
-      </h2>
-      <div className="relative">
+      <div className="group/row relative">
         <div
           ref={scroller}
           onScroll={update}
-          className="flex gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-px-4 sm:scroll-px-8 lg:scroll-px-12 px-4 sm:px-8 lg:px-12 py-3"
+          className={cn('flex overflow-x-auto no-scrollbar snap-x snap-mandatory', className ?? 'gap-2 sm:gap-2.5 scroll-px-4 sm:scroll-px-8 lg:scroll-px-12 px-4 sm:px-8 lg:px-12 py-3')}
         >
           {children}
         </div>
         {!edges.start && (
-          <RowArrow side="left" onClick={() => scrollBy(-1)} />
+          <RowArrow side="left" visible={showArrows} onClick={() => scrollBy(-1)} />
         )}
-        {!edges.end && <RowArrow side="right" onClick={() => scrollBy(1)} />}
+        {!edges.end && <RowArrow side="right" visible={showArrows} onClick={() => scrollBy(1)} />}
       </div>
-    </section>
   );
 }
 
-function RowArrow({ side, onClick }: { side: 'left' | 'right'; onClick: () => void }) {
+function RowArrow({ side, onClick, visible }: { side: 'left' | 'right'; onClick: () => void; visible: boolean }) {
   return (
     <button
       type="button"
       aria-label={side === 'left' ? '向左滚动' : '向右滚动'}
       onClick={onClick}
       className={cn(
-        'hidden sm:flex absolute top-3 bottom-3 w-8 lg:w-12 items-center justify-center z-10',
-        'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 transition-opacity',
+        'absolute top-1/2 -translate-y-1/2 w-10 lg:w-12 items-center justify-center z-10',
+        visible ? 'flex' : 'hidden sm:flex opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 transition-opacity',
         'text-white',
         side === 'left' ? 'left-1' : 'right-1'
       )}

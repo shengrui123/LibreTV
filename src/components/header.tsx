@@ -267,6 +267,7 @@ function HeaderInner({ showSearch = false, transparent = false, searchPage = fal
             <div className="my-3 mx-2 h-px bg-line" />
             <div className="flex flex-col gap-0.5">
               <span className="px-3 pb-1 text-xs font-medium text-muted">更多</span>
+              <SideLink href="/watch/local" icon="play" active={pathname === '/watch/local'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>打开本地视频</SideLink>
               <SideAction icon="clock" tab={sidebarOpen} onClick={() => { setSidebarOpen(false); router.push('/history'); }}>观看历史</SideAction>
               <SideAction icon="download" tab={sidebarOpen} onClick={() => { setSidebarOpen(false); requestShowDownloadManager(); }}>下载管理</SideAction>
               <SideAction icon="gear" tab={sidebarOpen} onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>设置</SideAction>

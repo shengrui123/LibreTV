@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { api } from '@/lib/client-api';
 import type { SourceConfig, SearchResultItem } from '@/lib/types';
 import { buildWatchUrl, cn } from '@/lib/utils';
+import { matchingEpisodeIndex, playbackPosition } from '@/lib/playback-fallback';
+import { normalizeTitle } from '@/lib/cms-parser';
 import { useAppStore, resolveSource } from '@/lib/store';
 import { qualityKey, qualityLabel } from '@/lib/quality';
 import { useToast } from './toast';
@@ -26,6 +28,7 @@ interface Candidate {
   ms?: number;
   ok?: boolean;
   episodes?: number;
+  episodeNames?: string[];
   /** 测速失败原因：失败源点开后至少能知道是超时、还是源站直接拒绝 */
   error?: string;
 }
@@ -41,6 +44,8 @@ export function SwitchSourceModal({
   currentSourceKey,
   currentVodId,
   currentIndex,
+  currentEpisodeName,
+  getCurrentPosition,
   failureReason,
   onClose,
 }: {
@@ -48,6 +53,8 @@ export function SwitchSourceModal({
   currentSourceKey: string;
   currentVodId: string;
   currentIndex: number;
+  currentEpisodeName?: string;
+  getCurrentPosition?: () => number | undefined;
   failureReason?: string;
   onClose: () => void;
 }) {
@@ -55,6 +62,7 @@ export function SwitchSourceModal({
   const router = useRouter();
   const { toast } = useToast();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [unmatchedSources, setUnmatchedSources] = useState<{ name: string; status: string }[]>([]);
   const [phase, setPhase] = useState<'searching' | 'testing' | 'done'>('searching');
   /** 封面加载失败记录（按卡片 key）；失败后降级为占位图标，避免破图 */
   const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({});
@@ -110,21 +118,27 @@ export function SwitchSourceModal({
       // 1) 并行搜索所有选中源
       setPhase('searching');
       try {
-        const { list } = await api.search(currentTitle, sources, store.yellowFilter, { signal: controller.signal });
+        const { list, failures } = await api.search(currentTitle, sources, store.yellowFilter, { signal: controller.signal });
         if (cancelled) return;
 
         // 匹配口径：优先完全同名，其次名称以标题开头（兼容「小偷 HD」「小偷[电影解说]」这类修饰名）。
         // 都没有则不展示该源——不再兜底取搜索第一条，避免把搜到的其他影片（如搜「小偷」
         // 命中的《宝贝 小偷与大盗》）误当成换源目标。
         const title = currentTitle.trim();
+        const normalizedTitle = normalizeTitle(title);
         const matched: Candidate[] = [];
         for (const s of sources) {
           const hits = list.filter((r) => r.sourceKey === s.key);
           const exact =
-            hits.find((r) => (r.name || '').trim() === title) ??
+            hits.find((r) => normalizeTitle(r.name || '') === normalizedTitle) ??
             hits.find((r) => (r.name || '').trim().startsWith(title));
           if (exact) matched.push({ source: s, result: exact });
         }
+
+        setUnmatchedSources(sources.filter(source => !matched.some(candidate => candidate.source.key === source.key)).map(source => {
+          const failure = failures.find(entry => entry.sourceKey === source.key);
+          return { name: source.name, status: failure ? (failure.timedOut ? '请求超时' : '暂时无法访问') : '未找到该影片' };
+        }));
 
         // 2) 并发测速（详情接口耗时）并获取集数
         setPhase('testing');
@@ -135,6 +149,7 @@ export function SwitchSourceModal({
             c.ok = r.ok;
             c.ms = r.ms;
             c.episodes = r.detail?.episodes.length ?? 0;
+            c.episodeNames = r.detail?.episodeNames;
             c.error = r.ok ? undefined : r.error;
           })
         );
@@ -183,9 +198,10 @@ export function SwitchSourceModal({
    * 面板展示的源：优先用户点过的那个；还没点过时先落到「第一个可切换的源」——
    * 打开面板的目的就是换源，默认停在「当前播放中」等于让用户多点一次。
    */
+  const episodeFor = (candidate: Candidate) => matchingEpisodeIndex(currentIndex, currentEpisodeName, candidate.episodeNames, candidate.episodes ?? 0);
   const selected =
     sorted.find((c) => candidateKey(c) === selectedKey) ??
-    sorted.find((c) => !isCurrentCandidate(c, currentSourceKey, currentVodId) && c.ok) ??
+    sorted.find((c) => !isCurrentCandidate(c, currentSourceKey, currentVodId) && c.ok && episodeFor(c) !== undefined) ??
     sorted[0];
   const selectedCandidateKey = selected ? candidateKey(selected) : '';
 
@@ -228,7 +244,7 @@ export function SwitchSourceModal({
       setCandidates((prev) =>
         prev.map((x) =>
           candidateKey(x) === key
-            ? { ...x, ok: r.ok, ms: r.ms, episodes: r.detail?.episodes.length ?? 0, error: r.ok ? undefined : r.error }
+            ? { ...x, ok: r.ok, ms: r.ms, episodes: r.detail?.episodes.length ?? 0, episodeNames: r.detail?.episodeNames, error: r.ok ? undefined : r.error }
             : x
         )
       );
@@ -243,11 +259,12 @@ export function SwitchSourceModal({
   };
 
   const switchTo = (c: Candidate) => {
-    if (!c.episodes) {
-      toast('该源无可用播放资源', 'warning');
+    const targetIndex = episodeFor(c);
+    if (targetIndex === undefined) {
+      toast('该源没有当前集', 'warning');
       return;
     }
-    const targetIndex = currentIndex < c.episodes ? currentIndex : 0;
+    const position = playbackPosition(getCurrentPosition?.());
     onClose(); // 先关闭面板，避免路由参数变化后弹窗残留旧数据
     // Keep one history entry for playback so closing returns to its entry page.
     router.replace(
@@ -255,6 +272,7 @@ export function SwitchSourceModal({
         sourceKey: c.source.key,
         vodId: c.result.vodId,
         index: targetIndex,
+        position,
         title: c.result.name || currentTitle,
         sourceUrl: c.source.url,
         detail: c.source.detail,
@@ -266,7 +284,7 @@ export function SwitchSourceModal({
   return (
     <div
       // Keep the source picker above the player's playback error overlay.
-      className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/80 sm:py-10 sm:px-4 animate-fade-in"
+      className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center bg-black/80 sm:py-10 sm:px-4 animate-fade-in"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -319,6 +337,14 @@ export function SwitchSourceModal({
 
         {/* 内容区独占剩余高度并自己滚动：标题与拖拽条始终可见，不随内容滚走 */}
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin">
+        {phase === 'done' && unmatchedSources.length > 0 && (
+          <details className="mb-3 rounded-xl bg-chip px-3 py-2 text-xs">
+            <summary className="cursor-pointer text-muted">其他 {unmatchedSources.length} 个片源的结果</summary>
+            <ul className="mt-2 space-y-1 text-faint">
+              {unmatchedSources.map(source => <li key={source.name}>{source.name} · {source.status}</li>)}
+            </ul>
+          </details>
+        )}
         {phase !== 'done' ? (
           <LoadingState label={phase === 'searching' ? '搜索各资源中...' : '测速中...'} />
         ) : sorted.length === 0 ? (
@@ -438,9 +464,10 @@ export function SwitchSourceModal({
                         <span className="text-xs text-accent">当前正在播放</span>
                       ) : (
                         <>
-                          <button type="button" className="btn-primary btn-sm" disabled={!c.episodes} onClick={() => switchTo(c)}>
+                          <button type="button" className="btn-primary btn-sm" disabled={episodeFor(c) === undefined} onClick={() => switchTo(c)}>
                             切换到此源
                           </button>
+                          {c.episodes && episodeFor(c) === undefined ? <span className="text-xs text-muted">暂无当前集</span> : null}
                           {/* 测速失败但拿得到集数：允许点。详情接口偶发超时很常见，别把能播的源挡在外面 */}
                           {!c.ok && !!c.episodes && <span className="text-xs text-warning">测速未通过，仍可尝试</span>}
                         </>

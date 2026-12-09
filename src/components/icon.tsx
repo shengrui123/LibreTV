@@ -23,6 +23,7 @@ export type IconName =
   | 'filter'
   | 'link'
   | 'alert'
+  | 'server'
   | 'gear'
   | 'home'
   | 'menu'
@@ -129,6 +130,7 @@ const PATHS: Record<IconName, ReactNode> = {
       d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z"
     />
   ),
+  server: <><rect x="3" y="3" width="18" height="6" rx="1.5" strokeWidth={1.8}/><rect x="3" y="9" width="18" height="6" rx="1.5" strokeWidth={1.8}/><rect x="3" y="15" width="18" height="6" rx="1.5" strokeWidth={1.8}/><path d="M6 6h.01M6 12h.01M6 18h.01M17 6h1M17 12h1M17 18h1" strokeWidth={2} strokeLinecap="round"/></>,
   gear: (
     <>
       <path

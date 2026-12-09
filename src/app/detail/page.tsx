@@ -14,7 +14,7 @@ import { EmptyState, ErrorState } from '@/components/states';
 import { useAuth } from '@/components/auth';
 import { useAppStore, resolveSource, isSourceDisabled, isInDisabledSubscription } from '@/lib/store';
 import { api } from '@/lib/client-api';
-import { isPlayableVodSource } from '@/lib/utils';
+import { cn, isPlayableVodSource } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useToast } from '@/components/toast';
 import { useCleanBackdrops } from '@/components/use-clean-backdrops';
@@ -204,6 +204,7 @@ function EpisodeLoadingCards() {
 function RecommendationDetail({ item, onBack, playbackSource }: { item: DoubanItem; onBack: () => void; playbackSource?: Parameters<typeof SourceDetail>[0] }) {
   const router = useRouter();
   const { toast } = useToast();
+  const [refreshing, setRefreshing] = useState(false);
   const [introOpen, setIntroOpen] = useState(false);
   const [trailer, setTrailer] = useState<{ id: string; title: string; embedUrl?: string } | null>(null);
   useEffect(() => {
@@ -274,6 +275,20 @@ function RecommendationDetail({ item, onBack, playbackSource }: { item: DoubanIt
   const extraData = nativeTmdb.data?.extras ?? extras.data;
   const extrasLoading = item.id.startsWith('tmdb-') ? nativeTmdb.isLoading : extras.isLoading;
   const tmdbSeries = useTmdbSeriesMetadata(item.title, a?.year, undefined, !!a?.year && (!!item.isTv || !!a?.episodes));
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        item.id.startsWith('tmdb-') ? nativeTmdb.refetch() : abs.refetch(),
+        tmdb.refetch(),
+        ...(/^\d{1,12}$/.test(item.id) ? [extras.refetch()] : []),
+        ...(item.isTv || a?.episodes ? [tmdbSeries.refetch()] : []),
+        ...(playbackSource && source && verified ? [sourceQuery.refetch()] : []),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const heroImages = useCleanBackdrops(item.id.startsWith('tmdb-') ? nativeTmdb.data?.abstract.stills ?? [] : [...(tmdb.data?.backdrops ?? []), ...(tmdbSeries.data?.images ?? [])]);
   const heroIndex = stillIndex % Math.max(heroImages.length, 1);
   useEffect(() => {
@@ -302,6 +317,9 @@ function RecommendationDetail({ item, onBack, playbackSource }: { item: DoubanIt
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="https://www.douban.com/favicon.ico" alt="" className="w-5 h-5 rounded-sm" />
             </a>}
+            <button type="button" className="btn-icon-glass" aria-label="刷新影片资料" title="刷新影片资料" disabled={refreshing} onClick={() => void refresh()}>
+              <Icon name="refresh" className={cn('size-5', refreshing && 'motion-safe:animate-spin')} />
+            </button>
             <ShareButton title={item.title} />
           </div>
         </div>

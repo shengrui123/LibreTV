@@ -142,55 +142,23 @@ function WatchContent() {
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
   }, [episodeHost]);
-  const [videoPlaying, setVideoPlaying] = useState(false);
-  const [controlsVisible, setControlsVisible] = useState(true);
-  const controlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const revealControls = () => {
-    setControlsVisible(true);
-    if (controlsTimer.current) clearTimeout(controlsTimer.current);
-    controlsTimer.current = setTimeout(() => setControlsVisible(false), 3500);
-  };
-  useEffect(() => () => { if (controlsTimer.current) clearTimeout(controlsTimer.current); }, []);
+  const [optionsHost, setOptionsHost] = useState<HTMLElement | null>(null);
   const [switchReason, setSwitchReason] = useState<string | null>(null);
   const openSwitchSource = useCallback((reason = '') => {
     setEpisodeHost(null);
+    setOptionsHost(null);
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     setSwitchReason(reason);
   }, []);
   const [skipPanelOpen, setSkipPanelOpen] = useState(false);
   // 播放器对外暴露的精确时间读取接口（「记录当前」用），随播放器卸载置空
   const playerApiRef = useRef<PlayerSkipApi | null>(null);
-  // 播放框：小屏「跳过标记」抽屉要按它的底边算剩余高度，避免压住画面
-  const playerFrameRef = useRef<HTMLDivElement | null>(null);
-  const [sheetMaxHeight, setSheetMaxHeight] = useState<number | undefined>(undefined);
-
   useEffect(() => {
-    if (!skipPanelOpen) return;
-    const measure = () => {
-      // 桌面端抽屉贴右侧、整屏高，不受播放器位置影响
-      if (window.matchMedia('(min-width: 1024px)').matches) {
-        setSheetMaxHeight(undefined);
-        return;
-      }
-      const box = playerFrameRef.current?.getBoundingClientRect();
-      if (!box) {
-        setSheetMaxHeight(undefined);
-        return;
-      }
-      const viewport = window.visualViewport?.height ?? window.innerHeight;
-      const room = viewport - box.bottom - 12;
-      // 不超过视口 60%；矮窗下最多压到 160px，再小就没法用了
-      setSheetMaxHeight(Math.round(Math.max(160, Math.min(viewport * 0.6, room))));
-    };
-    measure();
-    // 只在打开与尺寸变化时测：跟着滚动实时改高度会让抽屉边滚边长，很晃
-    window.addEventListener('resize', measure);
-    window.visualViewport?.addEventListener('resize', measure);
-    return () => {
-      window.removeEventListener('resize', measure);
-      window.visualViewport?.removeEventListener('resize', measure);
-    };
-  }, [skipPanelOpen]);
+    if (!optionsHost) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setOptionsHost(null); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [optionsHost]);
 
   const source = resolveSource(store, sourceKey, {
     url: searchParams.get('sourceUrl') || undefined,
@@ -246,6 +214,9 @@ function WatchContent() {
 
   const goEpisode = useCallback(
     (index: number) => {
+      if (index < 0 || index >= episodes.length) return;
+      setEpisodeHost(null);
+      setOptionsHost(null);
       const sp = new URLSearchParams(searchParams.toString());
       sp.set('index', String(index));
       sp.set('url', episodes[index] || directUrl);
@@ -257,8 +228,8 @@ function WatchContent() {
 
   // 进度恢复优先级：URL position 参数 > IndexedDB 记录
   const getRestorePosition = useCallback(async () => {
-    const urlPos = parseInt(searchParams.get('position') || '0', 10) || 0;
-    if (urlPos > 0) return urlPos;
+    const urlPos = searchParams.get('position');
+    if (urlPos !== null && /^\d{1,7}$/.test(urlPos)) return Number(urlPos);
     if (!vodId) return 0;
     const entry = await db.progress.get(progressKeyOf(sourceKey, vodId, currentIndex));
     return entry?.position ?? 0;
@@ -375,50 +346,17 @@ function WatchContent() {
   }
 
   return (
-    <div className="dark min-h-screen flex flex-col text-content bg-black">
-      <header className="absolute inset-x-0 top-0 z-40 bg-gradient-to-b from-black/70 to-transparent">
-        <div className="mx-auto px-4 sm:px-6 h-16 flex items-center gap-1.5 sm:gap-3">
-          <BackButton />
-          <HomeButton />
-          <div className="min-w-0">
-            <h1 className="text-sm font-medium text-content truncate">{videoTitle}</h1>
-            <p className="text-xs text-faint">
-              {source.name}
-              {episodes.length > 0 && ` · 第 ${currentIndex + 1}/${episodes.length} 集`}
-            </p>
-          </div>
-          <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              className="btn-ghost btn-sm"
-              onClick={() => {
-                if (!currentUrl) return;
-                enqueueDownload({
-                  url: currentUrl,
-                  // 多集才带集数后缀；单集影片（含电影）文件名就是纯标题
-                  title: `${videoTitle}${episodes.length > 1 ? ` 第${currentIndex + 1}集` : ''}`,
-                  format: 'MP4',
-                });
-                // 「已加入下载队列」由 DownloadManager 在真正入队后提示：
-                // 这里先提示的话，用户随后取消保存位置会出现「已加入→已取消」的矛盾
-              }}
-            >
-              {/* 手机上顶栏放不下完整按钮：只留图标，aria-label 保证可访问性 */}
-              <Icon name="download" className="w-4 h-4 sm:hidden" />
-              <span className="hidden sm:inline">下载本集</span>
-              <span className="sr-only sm:hidden">下载本集</span>
-            </button>
-            <button className="btn-ghost btn-sm" onClick={() => openSwitchSource()}>
-              切换资源
-            </button>
-          </div>
-        </div>
+    <div className="watch-cinema dark fixed inset-0 overflow-hidden bg-black text-white">
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-[105] h-16">
+        <h1 className="sr-only">{videoTitle}</h1>
+        <div className="pointer-events-auto absolute left-3 top-3"><BackButton /></div>
+        <button type="button" aria-label="切换播放源" title="切换播放源"
+          className="watch-source-switch pointer-events-auto glass glass-clear glass-dark absolute top-3 grid size-11 place-items-center rounded-full text-white hover:brightness-125"
+          onClick={() => openSwitchSource()}>
+          <Icon name="server" className="size-5" />
+        </button>
       </header>
-
-      <main className="flex-1 w-full pb-12">
-        <div className="grid grid-cols-1 gap-6 items-start">
-          <div className="min-w-0">
-            <div className="relative bg-black">
-            <div ref={playerFrameRef} className="group relative h-[100svh] bg-black overflow-hidden" onPointerMove={revealControls} onPointerDown={revealControls} onPlayCapture={() => { setVideoPlaying(true); revealControls(); }} onPauseCapture={() => { setVideoPlaying(false); setControlsVisible(true); }}>
+      <main className="relative h-full w-full">
               {currentUrl ? (
                 <PlayerShell
                   url={currentUrl}
@@ -432,6 +370,7 @@ function WatchContent() {
                   pendingStart={pendingStart}
                   onPendingStart={setPendingStart}
                   onOpenEpisodes={setEpisodeHost}
+                  onOpenOptions={setOptionsHost}
                   onPlayerApi={(api) => { playerApiRef.current = api; }}
                   onRecordSegment={handleRecordSegment}
                   episodeKey={`${sourceKey}:${vodId}:${currentIndex}`}
@@ -468,64 +407,37 @@ function WatchContent() {
                   )}
                 </div>
               )}
-              {currentUrl && <div className={cn('absolute inset-0 z-10 flex items-center justify-center gap-6 sm:gap-12 pointer-events-none transition-opacity', controlsVisible || !videoPlaying ? 'opacity-100' : 'opacity-0')} aria-hidden={videoPlaying && !controlsVisible} inert={videoPlaying && !controlsVisible}>
-                <button type="button" aria-label={videoPlaying ? '暂停' : '播放'} className="pointer-events-auto glass glass-clear glass-dark rounded-full w-20 h-20 sm:w-24 sm:h-24 grid place-items-center text-white" onClick={() => { const video = playerFrameRef.current?.querySelector('video'); if (video) { if (video.paused) void video.play().catch(() => {}); else video.pause(); } }}>{videoPlaying ? <span className="flex gap-2"><span className="w-2.5 h-8 rounded-sm bg-white" /><span className="w-2.5 h-8 rounded-sm bg-white" /></span> : <Icon name="play" className="w-9 h-9" />}</button>
-              </div>}
-              {currentUrl && <div className={cn('absolute left-5 sm:left-8 bottom-20 z-10 pointer-events-none text-white drop-shadow-lg transition-opacity', controlsVisible || !videoPlaying ? 'opacity-100' : 'opacity-0')} aria-hidden="true"><p className="text-xs sm:text-sm text-white/75">{episodes.length > 1 ? `第 ${currentIndex + 1} 集` : source.name}</p><p className="mt-1 text-xl sm:text-3xl font-bold">{videoTitle}</p></div>}
+      </main>
+      {optionsHost && createPortal(
+        <div className="absolute inset-0 z-[103] flex items-end justify-center bg-black/45 px-4 pb-24 sm:pb-32" onClick={() => setOptionsHost(null)}>
+          <section role="dialog" aria-modal="true" aria-label="播放选项" className="glass glass-dark max-h-[70vh] w-full max-w-lg space-y-4 overflow-auto rounded-3xl p-5" onClick={event => event.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold">播放选项</h2>
+              <button autoFocus type="button" className="btn-ghost btn-sm" onClick={() => setOptionsHost(null)}>关闭</button>
             </div>
-
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-ghost btn-sm" onClick={() => enqueueDownload({
+                url: currentUrl, title: episodes.length > 1 ? `${videoTitle} 第${currentIndex + 1}集` : videoTitle, format: 'MP4',
+              })}>下载本集</button>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => {
+                setOptionsHost(null);
+                if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+                setSkipPanelOpen(true);
+              }}>跳过标记{markedCount > 0 ? ` (${markedCount})` : ''}</button>
             </div>
-
-            {/* 操作栏 */}
-            <div className="flex flex-wrap items-center gap-2 mt-5 px-4 sm:px-6">
-              <button
-                className="btn-ghost btn-sm"
-                disabled={currentIndex <= 0}
-                onClick={() => goEpisode(currentIndex - 1)}
-              >
-                上一集
-              </button>
-              <button
-                className="btn-ghost btn-sm"
-                disabled={episodes.length === 0 || currentIndex >= episodes.length - 1}
-                onClick={() => goEpisode(currentIndex + 1)}
-              >
-                下一集
-              </button>
-              <button
-                className={cn('btn-ghost btn-sm', skipPanelOpen && 'bg-chip text-content')}
-                aria-expanded={skipPanelOpen}
-                aria-haspopup="dialog"
-                onClick={() => setSkipPanelOpen((v) => !v)}
-                title={
-                  markedCount > 0
-                    ? `本剧已标记 ${markedCount} 段${skipMark?.enabled === false ? '（本剧跳过已关闭）' : ''}`
-                    : '标记片头 / 中段 / 片尾，供本剧各集自动跳过'
-                }
-              >
-                跳过标记{markedCount > 0 ? ` (${markedCount})` : ''}
-                {markedCount > 0 && skipMark?.enabled === false && (
-                  <span className="ml-1 inline-block size-1.5 rounded-full bg-faint" aria-label="本剧跳过已关闭" />
-                )}
-              </button>
-              <label className="flex items-center gap-1.5 text-xs text-muted ml-auto cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="h-3.5 w-3.5 accent-[#2563eb]"
-                  checked={store.autoplayNext}
-                  onChange={(e) => store.updateSettings({ autoplayNext: e.target.checked })}
-                />
-                自动连播
-              </label>
-            </div>
-
+            <label className="flex items-center gap-2 text-sm text-white/80">
+              <input type="checkbox" checked={store.autoplayNext} onChange={event => store.updateSettings({ autoplayNext: event.target.checked })} />
+              自动连播
+            </label>
+          </section>
+        </div>, optionsHost,
+      )}
             <SkipMarkPanel
               open={skipPanelOpen}
               onClose={() => setSkipPanelOpen(false)}
               markKey={markKey}
               pendingStart={pendingStart}
               onPendingStart={setPendingStart}
-              mobileMaxHeight={sheetMaxHeight}
               getPlayerClock={() => {
                 const api = playerApiRef.current;
                 if (!api) return null;
@@ -538,13 +450,7 @@ function WatchContent() {
                 };
               }}
             />
-          </div>
-
-
-        </div>
-      </main>
-
-      {episodeHost && createPortal(<div className="absolute inset-0 z-[100] bg-black/30" role="dialog" aria-modal="true" aria-label="选集" onClick={() => setEpisodeHost(null)}><aside className="glass glass-thick rounded-[22px] p-5 h-fit mx-4 sm:mx-6 [--glass-tint:30_28_26] [--glass-alpha:.65] [--glass-sheen:.06]">
+      {episodeHost && createPortal(<div className="absolute inset-0 z-[103] bg-black/30" role="dialog" aria-modal="true" aria-label="选集" onClick={() => setEpisodeHost(null)}><aside className="watch-episode-panel glass glass-thick glass-dark absolute flex flex-col overflow-hidden p-4" onClick={event => event.stopPropagation()}>
             <div className="flex items-center justify-between gap-2 mb-2.5">
               <h2 className="text-sm font-semibold text-content">
                 剧集列表{episodes.length > 0 && `（${episodes.length}）`}
@@ -573,11 +479,12 @@ function WatchContent() {
                 <EmptyState variant="plain" title={detailQuery.isError ? '获取剧集失败' : '暂无剧集信息'} />
               )
             ) : (
-              <div className="grid grid-cols-6 sm:grid-cols-8 lg:grid-cols-4 gap-1.5 max-h-[65vh] overflow-y-auto scrollbar-thin pr-1">
+              <div className="min-h-0 space-y-1 overflow-y-auto overscroll-contain scrollbar-thin p-0.5">
                 {orderedEpisodes.map((realIndex) => (
                   <EpisodeButton
                     key={realIndex}
                     index={realIndex}
+                    name={detailQuery.data?.episodeNames?.[realIndex]}
                     active={realIndex === currentIndex}
                     onClick={() => { goEpisode(realIndex); setEpisodeHost(null); }}
                   />
@@ -595,6 +502,8 @@ function WatchContent() {
           currentSourceKey={sourceKey}
           currentVodId={vodId}
           currentIndex={currentIndex}
+          currentEpisodeName={detailQuery.data?.episodeNames?.[currentIndex]}
+          getCurrentPosition={() => playerApiRef.current?.getCurrentTime()}
           failureReason={switchReason}
           onClose={() => setSwitchReason(null)}
         />
@@ -604,20 +513,20 @@ function WatchContent() {
 }
 
 /** 集数按钮：激活时自动滚动进可视区（长剧列表） */
-function EpisodeButton({ index, active, onClick }: { index: number; active: boolean; onClick: () => void }) {
+function EpisodeButton({ index, name, active, onClick }: { index: number; name?: string; active: boolean; onClick: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
+  const label = name?.trim() || `第 ${index + 1} 集`;
 
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: 'nearest' });
   }, [active]);
 
   return (
-    <button
-      ref={ref}
-      className={cn('btn btn-sm !px-1 min-h-9', active ? 'bg-[#e7d0a5] text-[#21180e] font-semibold shadow-[0_0_20px_rgba(231,208,165,0.2)]' : 'btn-ghost')}
-      onClick={onClick}
-    >
-      {index + 1}
+    <button ref={ref} type="button" aria-current={active ? 'true' : undefined}
+      className={cn('flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-white/10', active && 'bg-white/15')}
+      onClick={onClick}>
+      <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center">{active && <Icon name="check" className="size-4" />}</span>
+      <span className="truncate" title={label}>{label}</span>
     </button>
   );
 }
@@ -635,19 +544,5 @@ function BackButton() {
     >
       <Icon name="close" className="w-5 h-5" />
     </button>
-  );
-}
-
-/** 首页按钮：直达首页，避免从外链进入时逐级 back */
-function HomeButton() {
-  return (
-    <Link
-      href="/"
-      className="p-2 rounded-md text-muted hover:text-content hover:bg-hover transition-colors"
-      aria-label="回首页"
-      title="回首页"
-    >
-      <Icon name="home" className="w-5 h-5" />
-    </Link>
   );
 }
