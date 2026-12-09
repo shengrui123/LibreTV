@@ -64,6 +64,7 @@ const SECONDARY_TABS: Record<PrimaryTab, { id: SecondaryTab; label: string }[]> 
 const TAB_STORAGE_KEY = 'libretv-settings-tab';
 
 export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const builtinVodOnly = useAppStore((state) => state.builtinVodOnly);
   const [primary, setPrimary] = useState<PrimaryTab>('sources');
   const [secondary, setSecondary] = useState<Record<PrimaryTab, SecondaryTab>>({
     sources: 'vod',
@@ -106,7 +107,9 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
     }
   }, [primary, secondary]);
 
-  const current = secondary[primary];
+  const tabs = builtinVodOnly === false ? PRIMARY_TABS : PRIMARY_TABS.filter((tab) => tab.id !== 'sources');
+  const activePrimary = primary === 'sources' && builtinVodOnly !== false ? 'prefs' : primary;
+  const current = secondary[activePrimary];
 
   return (
     <Drawer
@@ -118,13 +121,13 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
       width="max-w-3xl"
       subheader={
         <div className="space-y-2">
-          <TabRow tabs={PRIMARY_TABS} value={primary} onChange={setPrimary} variant="primary" ariaLabel="设置分类" />
+          <TabRow tabs={tabs} value={activePrimary} onChange={setPrimary} variant="primary" ariaLabel="设置分类" />
           {/* 分组下只有一项时无需二级导航，直接展示该面板 */}
-          {SECONDARY_TABS[primary].length > 1 && (
+          {SECONDARY_TABS[activePrimary].length > 1 && (
             <TabRow
-              tabs={SECONDARY_TABS[primary]}
+              tabs={SECONDARY_TABS[activePrimary]}
               value={current}
-              onChange={(id) => setSecondary((prev) => ({ ...prev, [primary]: id }))}
+              onChange={(id) => setSecondary((prev) => ({ ...prev, [activePrimary]: id }))}
               variant="secondary"
               ariaLabel="设置项"
             />
@@ -855,7 +858,7 @@ function SourceSubscriptions() {
     const seen = new Set<string>();
     const sources = store.selectedKeys
       .map((key) => resolveSource(store, key))
-      .filter((s): s is SourceConfig => !!s && validateSourceUrl(s.url) && !isSourceDisabled(store, s.key))
+      .filter((s): s is SourceConfig => !!s && (s.url === '' || validateSourceUrl(s.url)) && !isSourceDisabled(store, s.key))
       .filter((s) => {
         const key = s.url.replace(/\/+$/, '');
         if (seen.has(key)) return false;

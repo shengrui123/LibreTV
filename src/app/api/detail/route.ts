@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
+import { publicVodSource, resolveVodUpstream, usesBuiltinVod } from '@/lib/builtin-vod';
 import { cmsRequestHeaders, parseDetail, parseDetailPageHtml } from '@/lib/cms-parser';
 import { fetchUpstream, getCache, setCache } from '@/lib/fetch-utils';
 import { checkUpstreamAllowed } from '@/lib/ssrf';
@@ -14,8 +15,8 @@ function parseSource(raw: string | null): SourceConfig | null {
   if (!raw) return null;
   try {
     const obj = JSON.parse(raw) as SourceConfig;
-    if (!obj || !/^https?:\/\//.test(obj.url || '')) return null;
-    return obj;
+    const source = resolveVodUpstream(obj);
+    return source && /^https?:\/\//.test(source.url) ? source : null;
   } catch {
     return null;
   }
@@ -32,7 +33,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const id = (url.searchParams.get('id') || '').trim();
   const source = parseSource(url.searchParams.get('source'));
-  const baseUrl = (url.searchParams.get('baseUrl') || '').trim(); // 可选：详情页根地址
+  const baseUrl = usesBuiltinVod() ? '' : (url.searchParams.get('baseUrl') || '').trim(); // 可选：详情页根地址
 
   if (!id || !/^[\w-]+$/.test(id)) {
     return NextResponse.json({ error: '无效的视频ID' }, { status: 400 });
@@ -58,6 +59,7 @@ export async function GET(req: Request) {
     }
 
     let resolved: VideoDetail | null = null;
+    const displaySource = publicVodSource(source);
 
     // 1) 标准列表接口
     const api = `${source.url.replace(/\/+$/, '')}?ac=videolist&ids=${encodeURIComponent(id)}`;
@@ -65,7 +67,7 @@ export async function GET(req: Request) {
     if (res.ok) {
       const data = await res.json();
       try {
-        const detail = parseDetail(data, source);
+        const detail = parseDetail(data, displaySource);
         if (detail.episodes.length > 0) {
           resolved = detail;
         }
@@ -88,7 +90,7 @@ export async function GET(req: Request) {
       });
       if (detailRes.ok) {
         const html = await detailRes.text();
-        resolved = parseDetailPageHtml(html, source);
+        resolved = parseDetailPageHtml(html, displaySource);
       }
     }
 
@@ -99,7 +101,7 @@ export async function GET(req: Request) {
     return NextResponse.json(resolved);
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : '获取详情失败' },
+      { error: err instanceof Error && !usesBuiltinVod() ? err.message : '获取详情失败' },
       { status: 502 }
     );
   }

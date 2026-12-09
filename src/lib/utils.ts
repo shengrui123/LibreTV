@@ -79,6 +79,10 @@ export function buildImageCandidates(
   return [...new Set([built, ...mirrors, `/api/proxy?url=${encodeURIComponent(url)}`])];
 }
 
+export function isPlayableVodSource(source: { key: string; url: string }): boolean {
+  return validateSourceUrl(source.url) || (source.url === '' && /^builtin_[a-z0-9_]+$/.test(source.key));
+}
+
 export function validateSourceUrl(url: string): boolean {
   return /^https?:\/\/.+/.test(url);
 }

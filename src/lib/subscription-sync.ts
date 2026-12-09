@@ -211,6 +211,7 @@ export async function applyEnvPresets(
   status: AuthStatusResponse,
   options?: { verified?: boolean }
 ): Promise<void> {
+  useAppStore.setState({ builtinVodOnly: status.builtinVodOnly === true });
   if (Array.isArray(status.defaultSources)) {
     useAppStore.getState().setEnvSources(status.defaultSources);
   }
@@ -222,7 +223,7 @@ export async function applyEnvPresets(
   }
   // 用户订阅的自动刷新：/api/source-list 需要鉴权，未登录时调用只会白拿一堆 401。
   // 放在预置订阅之后，预置订阅刚同步过的条目这里会因「未满周期」自然跳过。
-  if (options?.verified ?? status.verified) {
+  if (!status.builtinVodOnly && (options?.verified ?? status.verified)) {
     await autoRefreshSubscriptions();
   }
   // 部署者通过 DEFAULT_RECOMMEND_SOURCE 指定的推荐数据源默认值：

@@ -14,7 +14,7 @@ import { EmptyState, ErrorState } from '@/components/states';
 import { useAuth } from '@/components/auth';
 import { useAppStore, resolveSource, isSourceDisabled, isInDisabledSubscription } from '@/lib/store';
 import { api } from '@/lib/client-api';
-import { validateSourceUrl } from '@/lib/utils';
+import { isPlayableVodSource } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useToast } from '@/components/toast';
 import { useCleanBackdrops } from '@/components/use-clean-backdrops';
@@ -144,7 +144,7 @@ function useVideoFrames(title: string, episodeUrl?: string, enabled = true) {
         if (saved?.length) { episodeFrameCache.set(episodeUrl, saved); setFrames(saved); return; }
       }
       const state = useAppStore.getState();
-      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && validateSourceUrl(source.url) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
+      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
       const matches = episodeUrl ? [] : (sources.length ? (await api.search(title, sources, state.yellowFilter, { signal: controller.signal })).list.filter((item) => normalizeTitle(item.name) === normalizeTitle(title)) : []);
       const candidates: ({ url: string } | { item: SearchResultItem; source: SourceConfig })[] = episodeUrl ? [{ url: episodeUrl }] : matches.flatMap((item) => { const source = sources.find((entry) => entry.key === item.sourceKey); return source ? [{ item, source }] : []; });
       for (const candidate of candidates) {
@@ -342,7 +342,7 @@ function RecommendedEpisodes({ title, cover, count, onPlay }: { title: string; c
     staleTime: 5 * 60_000, retry: false,
     queryFn: async ({ signal }) => {
       const state = useAppStore.getState();
-      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && validateSourceUrl(source.url) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
+      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
       if (!sources.length) return [];
       const result = await api.search(seasonBase, sources, state.yellowFilter, { signal });
       const base = normalizeTitle(seasonBase);
@@ -356,7 +356,7 @@ function RecommendedEpisodes({ title, cover, count, onPlay }: { title: string; c
     staleTime: 5 * 60_000, retry: false,
     queryFn: async ({ signal }) => {
       const state = useAppStore.getState();
-      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && validateSourceUrl(source.url) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
+      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
       if (!sources.length) return null;
       const result = await api.search(title, sources, state.yellowFilter, { signal });
       for (const match of result.list.filter((item) => normalizeTitle(item.name) === normalizeTitle(title))) {

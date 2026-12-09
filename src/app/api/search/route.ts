@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
+import { publicVodSource, resolveVodUpstream, usesBuiltinVod } from '@/lib/builtin-vod';
 import { cmsRequestHeaders, filterAdultResults, filterRelevantResults, normalizeTitle, parseSearchList } from '@/lib/cms-parser';
 import { fetchUpstream, getCache, setCache } from '@/lib/fetch-utils';
 import { checkUpstreamAllowed } from '@/lib/ssrf';
@@ -18,7 +19,7 @@ const SEARCH_CACHE_TTL = 60 * 1000;
 
 /** 缓存键：wd + 成人过滤 + 排序后的源地址集合（直接用完整字符串，避免哈希碰撞串缓存） */
 function searchCacheKey(wd: string, sources: SourceConfig[], filterAdult: boolean): string {
-  const urls = sources.map((s) => s.url.replace(/\/+$/, '')).sort().join('|');
+  const urls = sources.map((s) => JSON.stringify([s.key, s.name, s.isAdult, s.url.replace(/\/+$/, '')])).sort().join('|');
   return `search:${wd}\n${filterAdult ? 1 : 0}\n${urls}`;
 }
 
@@ -102,9 +103,10 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
     return res.json();
   };
 
+  const displaySource = publicVodSource(source);
   const run = async (): Promise<SourceSearchOutcome> => {
     const first = await fetchPage(1);
-    const list = parseSearchList(first, source);
+    const list = parseSearchList(first, displaySource);
     // 源站真实总页数与配置上限取较小者；pagecount 缺失或非法时视为 1 页
     const rawPageCount = parseInt(String((first as { pagecount?: unknown }).pagecount ?? '1'), 10);
     const pageCount = Math.min(Number.isFinite(rawPageCount) ? Math.max(1, rawPageCount) : 1, SEARCH_MAX_PAGES);
@@ -112,7 +114,7 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
       const extraPages = await Promise.all(
         Array.from({ length: pageCount - 1 }, (_, i) => i + 2).map(async (page) => {
           try {
-            return parseSearchList(await fetchPage(page), source);
+            return parseSearchList(await fetchPage(page), displaySource);
           } catch {
             return [];
           }
@@ -132,7 +134,7 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
           sourceKey: source.key,
           ok: false,
           list: [],
-          error: err instanceof Error ? err.message : '请求失败',
+          error: err instanceof Error && !usesBuiltinVod() ? err.message : '片源请求失败',
           timedOut: isTimeoutError(err),
         })
       );
@@ -142,7 +144,7 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
       sourceKey: source.key,
       ok: false,
       list: [],
-      error: err instanceof Error ? err.message : '请求失败',
+      error: err instanceof Error && !usesBuiltinVod() ? err.message : '片源请求失败',
       timedOut: isTimeoutError(err),
     });
   } finally {
@@ -206,7 +208,11 @@ export async function POST(req: Request) {
   if (!Array.isArray(body.sources) || body.sources.length === 0) {
     return NextResponse.json({ error: '请至少选择一个点播源' }, { status: 400 });
   }
-  const sources = body.sources.slice(0, 50);
+  const sources = [...new Map(body.sources.slice(0, 50).flatMap(entry => {
+    const source = resolveVodUpstream(entry);
+    return source ? [[source.key, source] as const] : [];
+  })).values()];
+  if (!sources.length) return NextResponse.json({ error: '没有可用点播源' }, { status: 400 });
   const filterAdult = body.filterAdult !== false;
 
   const cacheKey = searchCacheKey(wd, sources, filterAdult);

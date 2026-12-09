@@ -13,7 +13,7 @@ import { useAppStore, resolveSource, isInDisabledSubscription, isSourceDisabled 
 import { api } from '@/lib/client-api';
 import type { DoubanItem, SourceSearchOutcome } from '@/lib/types';
 import { SearchHistoryDropdown, useSearchHistory } from '@/components/search-history';
-import { formatDisableTtl, validateSourceUrl } from '@/lib/utils';
+import { formatDisableTtl, isPlayableVodSource } from '@/lib/utils';
 import { useToast } from '@/components/toast';
 import { EmptyState } from '@/components/states';
 import { Icon } from '@/components/icon';
@@ -45,6 +45,7 @@ function HomeContent() {
   // 打开设置抽屉/历史面板等无关 store 变化，都不应触发首页整树重渲染
   const customAPIs = useAppStore((s) => s.customAPIs);
   const envSources = useAppStore((s) => s.envSources);
+  const builtinVodOnly = useAppStore((s) => s.builtinVodOnly);
   const selectedKeys = useAppStore((s) => s.selectedKeys);
   const yellowFilter = useAppStore((s) => s.yellowFilter);
   const sourceHealth = useAppStore((s) => s.sourceHealth);
@@ -70,9 +71,9 @@ function HomeContent() {
     // selectedKeys 可能含历史残留的重复 key：按 key 去重，避免同源重复搜索
     const seen = new Set<string>();
     return selectedKeys
-      .map((key) => resolveSource({ customAPIs, envSources }, key))
+      .map((key) => resolveSource({ customAPIs, envSources, builtinVodOnly }, key))
       .filter((s): s is NonNullable<typeof s> => {
-        if (!s || !validateSourceUrl(s.url) || seen.has(s.key)) return false;
+        if (!s || !isPlayableVodSource(s) || seen.has(s.key)) return false;
         seen.add(s.key);
         return true;
       })
@@ -80,10 +81,10 @@ function HomeContent() {
       .filter((s) => !isSourceDisabled({ sourceHealth }, s.key))
       // 所属订阅被整体停用的源同样跳过（无损：各源勾选状态保留，重新启用即恢复）
       .filter((s) => !isInDisabledSubscription({ subscriptions }, s.key));
-  }, [customAPIs, envSources, selectedKeys, sourceHealth, subscriptions]);
+  }, [customAPIs, envSources, builtinVodOnly, selectedKeys, sourceHealth, subscriptions]);
   const disabledSources = useMemo(
-    () => selectedKeys.filter((key) => isSourceDisabled({ sourceHealth }, key)),
-    [selectedKeys, sourceHealth]
+    () => selectedKeys.filter((key) => (!builtinVodOnly || envSources.some((source) => source.key === key)) && isSourceDisabled({ sourceHealth }, key)),
+    [selectedKeys, sourceHealth, envSources, builtinVodOnly]
   );
   // 来自已关闭订阅的源：勾选状态还在，但本次搜索用不到，必须明确告知
   const offSubscriptionSources = useMemo(
@@ -131,7 +132,7 @@ function HomeContent() {
       return;
     }
     if (selectedSources.length === 0) {
-      toast('请先在设置中添加并勾选点播源', 'warning');
+      toast(builtinVodOnly === false ? '请先在设置中添加并勾选点播源' : '内置片源暂不可用，请稍后重试', 'warning');
       return;
     }
     router.push(`/?s=${encodeURIComponent(query)}`, { scroll: false });
@@ -186,7 +187,7 @@ function HomeContent() {
         <h1 className="sr-only">POPMOV</h1>
         <HomeHero onPlay={playItem} onMore={openPreview} />
         <main className="relative z-10 -mt-8 md:-mt-10 flex-1 space-y-3 sm:space-y-5 pb-10">
-          {customAPIs.length === 0 && envSources.length === 0 && <SetupBanner />}
+          {builtinVodOnly === false && customAPIs.length === 0 && envSources.length === 0 && <SetupBanner />}
           <DoubanRow title="今日热门电影" type="movie" tag="热门" ranked href="/?browse=movie" onOpen={openPreview} />
           <DoubanRow title="今日热门剧集" type="tv" tag="热门" ranked href="/?browse=tv" onOpen={openPreview} />
           <CategoryRow title="按分类浏览" categories={MOVIE_CATEGORIES} />
@@ -339,12 +340,16 @@ function HomeContent() {
 
             {disabledSources.length > 0 && (
               <div className="mb-3 text-xs text-faint bg-chip rounded-lg px-3 py-2">
-                {disabledSources.length} 个源因连续超时/失败已暂停参与搜索（临时停用的到期自动恢复，
-                长期停用的需在设置中手动恢复）：{disabledSources.map((key) => sourceName(key)).join('、')}
+                已暂停的片源：{disabledSources.map((key) => sourceName(key)).join('、')}
+                <button className="btn-ghost btn-sm ml-2" type="button" onClick={() => {
+                  disabledSources.forEach((key) => useAppStore.getState().clearSourceHealth(key));
+                }}>
+                  恢复搜索
+                </button>
               </div>
             )}
 
-            {offSubscriptionSources.length > 0 && (
+            {!builtinVodOnly && offSubscriptionSources.length > 0 && (
               <div className="mb-3 text-xs text-faint bg-chip rounded-lg px-3 py-2">
                 {offSubscriptionSources.length} 个源所属的订阅已停用，未参与本次搜索（在设置 → 数据源订阅中可重新启用）：
                 {offSubscriptionSources.map((key) => sourceName(key)).join('、')}
@@ -352,7 +357,11 @@ function HomeContent() {
             )}
 
             {selectedSources.length === 0 ? (
-              <NoSourceGuide hasSources={customAPIs.length > 0 || envSources.length > 0} />
+              builtinVodOnly === false ? (
+                <NoSourceGuide hasSources={customAPIs.length > 0 || envSources.length > 0} />
+              ) : (
+                <p className="text-center text-sm text-muted">{builtinVodOnly ? '内置片源暂不可用，请稍后重试。' : '正在载入片源…'}</p>
+              )
             ) : list.length > 0 ? (
               <>
                 <SearchPosterResults groups={visibleGroups} onOpen={(group) => {

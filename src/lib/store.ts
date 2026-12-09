@@ -206,6 +206,7 @@ export interface SourceHealthEntry {
 interface AppState extends AppSettings {
   /** 部署者通过 DEFAULT_SOURCES 环境变量预置的源（服务端下发，不持久化） */
   envSources: SourceConfig[];
+  builtinVodOnly: boolean | undefined;
   /** 已向用户展示过并自动勾选过的预置源 key（持久化：用户取消勾选后不再反复勾上） */
   envKeysSeen: string[];
   subscriptions: SourceSubscription[];
@@ -330,6 +331,7 @@ export const useAppStore = create<AppState>()(
     (set, get) => ({
       customAPIs: [],
       envSources: [],
+      builtinVodOnly: undefined,
       envKeysSeen: [],
       subscriptions: [],
       liveEnvSources: [],
@@ -1005,10 +1007,15 @@ export async function hydrateLiveProbeResults(): Promise<void> {
 
 /** 获取指定 key 的源配置；找不到时支持从 URL 参数兜底构造 */
 export function resolveSource(
-  store: Pick<AppState, 'customAPIs' | 'envSources'>,
+  store: Pick<AppState, 'customAPIs' | 'envSources'> & Partial<Pick<AppState, 'builtinVodOnly'>>,
   key: string,
   fallback?: { url?: string; detail?: string; name?: string }
 ): SourceConfig | undefined {
+  if (store.builtinVodOnly) {
+    const source = store.envSources.find((entry) => entry.key === key);
+    if (source || !fallback?.url) return source;
+    return { key, name: fallback.name || '旧片源', url: fallback.url };
+  }
   const found = store.customAPIs.find((a) => a.key === key) ?? store.envSources.find((a) => a.key === key);
   if (found) return found;
   if (fallback?.url) {

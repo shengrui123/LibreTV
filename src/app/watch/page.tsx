@@ -37,7 +37,7 @@ import {
   upsertHistory,
   db,
 } from '@/lib/db';
-import { buildWatchUrl, cn, validateSourceUrl } from '@/lib/utils';
+import { buildWatchUrl, cn, isPlayableVodSource } from '@/lib/utils';
 
 /**
  * 播放页（唯一入口，替代旧版 watch.html → player.html 跳转链）。
@@ -84,10 +84,10 @@ function AutoResolve() {
     queryFn: async ({ signal }) => {
       if (!title) throw new Error('缺少影片名称');
       const state = useAppStore.getState();
-      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && validateSourceUrl(source.url) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
+      const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
       const hinted = sourceKey && vodId ? resolveSource(state, sourceKey, { url: sourceUrl || undefined, detail: detailUrl || undefined }) : undefined;
-      if (hinted && validateSourceUrl(hinted.url) && !isSourceDisabled(state, hinted.key) && !isInDisabledSubscription(state, hinted.key) && !sources.some((source) => source.key === hinted.key)) sources.push(hinted);
-      if (!sources.length) throw new Error('请先在设置中添加并启用点播源');
+      if (hinted && isPlayableVodSource(hinted) && !isSourceDisabled(state, hinted.key) && !isInDisabledSubscription(state, hinted.key) && !sources.some((source) => source.key === hinted.key)) sources.push(hinted);
+      if (!sources.length) throw new Error(state.builtinVodOnly ? '内置片源暂不可用，请稍后重试' : '请先在设置中添加并启用点播源');
       const result = await api.search(title, sources, state.yellowFilter, { signal }).catch((error) => { if (signal.aborted || !hinted) throw error; return { list: [] }; });
       const candidates: { source: SourceConfig; id: string }[] = result.list.filter((item) => normalize(item.name) === normalize(title) || (/第1季$/.test(normalize(title)) && normalize(item.name) === normalize(title).replace(/第1季$/, ''))).flatMap((item) => { const source = sources.find((entry) => entry.key === item.sourceKey); return source ? [{ source, id: item.vodId }] : []; });
       if (hinted && vodId && sources.some((source) => source.key === hinted.key)) candidates.push({ source: hinted, id: vodId });
@@ -366,7 +366,7 @@ function WatchContent() {
         <div className="text-center max-w-md">
           <h1 className="text-content font-medium mb-2">点播源不存在</h1>
           <p className="text-sm text-muted mb-4">
-            该视频来自点播源「{sourceKey}」，但它可能已被删除。请在设置中重新添加后重试。
+            {store.builtinVodOnly ? '此播放记录关联的片源已变更，请返回首页重新搜索影片。' : `该视频来自点播源「${sourceKey}」，请在设置中重新添加后重试。`}
           </p>
           <Link href="/" className="btn-primary">返回首页</Link>
         </div>
