@@ -1,3 +1,5 @@
+export const VOD_SEARCH_BATCH_SIZE = 50;
+
 // 采集站（Apple CMS 资源站）描述
 export interface SourceConfig {
   /** 唯一标识，如 "custom_0"；内置源直接用短名 */
@@ -15,6 +17,7 @@ export interface SearchResultItem {
   sourceName: string;
   vodId: string;
   name: string;
+  aliases?: string[];
   pic?: string;
   typeName?: string;
   year?: string;
@@ -27,6 +30,7 @@ export interface SearchResultItem {
 
 export interface VideoInfo {
   title?: string;
+  aliases?: string[];
   cover?: string;
   desc?: string;
   typeName?: string;

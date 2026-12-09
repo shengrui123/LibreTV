@@ -101,6 +101,37 @@ describe('POST /api/search', () => {
       .toEqual(['第二個信號', '信号 第二季', '第二个信号']);
   });
 
+  it('applies the generic season and script fallback to every enabled source', async () => {
+    const sources = SOURCES.map(source => ({ ...source, url: source.url + '/journey' }));
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const wd = url.searchParams.get('wd');
+      const ready = url.hostname.includes('cms-a') ? wd === '庆余年 第二季' : wd === '庆余年 2';
+      return new Response(cmsList(ready ? [
+        { vod_id: 9, vod_name: '庆余年 Season 2', vod_year: 2024 },
+        { vod_id: 10, vod_name: '庆余年 第一季', vod_year: 2019 },
+      ] : []), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', mock);
+
+    const response = await POST(makeRequest({ wd: '慶餘年 第二季', year: '2024', sources }, true));
+    const events = (await response.text()).trim().split('\n').map((line) => JSON.parse(line) as SearchStreamEvent);
+    expect(events.at(-1)?.list.map(item => [item.sourceKey, item.vodId]).sort()).toEqual([['a', '9'], ['b', '9']]);
+    expect(events.filter(event => event.type === 'source').every(event => event.list.length === 1)).toBe(true);
+    expect(mock.mock.calls.length).toBeLessThanOrEqual(6);
+  });
+
+  it('uses source aliases and known years without mixing same-title remakes', async () => {
+    const source = { ...SOURCES[0], url: SOURCES[0].url + '/remake' };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(cmsList([
+      { vod_id: 1, vod_name: 'Infernal Affairs', vod_sub: '無間道', vod_year: 2002 },
+      { vod_id: 2, vod_name: '无间道', vod_year: 2016 },
+    ]), { headers: { 'content-type': 'application/json' } })));
+    const response = await POST(makeRequest({ wd: '无间道', sources: [source], year: '2002' }));
+    const result = await response.json() as SearchResponse;
+    expect(result.list.map(item => item.vodId)).toEqual(['1']);
+  });
+
   it('精确命中（忽略标点差异）排在最前', async () => {
     mockUpstream();
     const res = await POST(makeRequest({ wd: '测试剧', sources: [SOURCES[0]], filterAdult: true }));

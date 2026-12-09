@@ -1,5 +1,5 @@
 import { api } from './client-api';
-import { isSameVodTitle, normalizeTitle } from './cms-parser';
+import { pickVodCandidate, vodAlternateQueries } from './vod-title';
 import { matchingEpisodeIndex, type PlaybackCheck } from './playback-fallback';
 import { isInDisabledSubscription, isSourceDisabled, resolveSource, useAppStore } from './store';
 import type { SearchResultItem, SourceConfig, VideoDetail, VideoLine } from './types';
@@ -21,6 +21,8 @@ export type PlaybackSource = {
 type Lookup = {
   title: string;
   index: number;
+  year?: string;
+  aliases?: string[];
   episodeName?: string;
   episodeNumber?: number;
   preferred?: { source: SourceConfig; id: string };
@@ -29,15 +31,7 @@ type Lookup = {
   showUnavailable?: boolean;
 };
 
-function matchTitle(title: string, results: SearchResultItem[]) {
-  const wanted = normalizeTitle(title);
-  const withoutFirstSeason = (value: string) => value.replace(/(?:第[1一]季|season1)$/, '');
-  return results.find(item => normalizeTitle(item.name) === wanted)
-    ?? results.find(item => isSameVodTitle(item.name, title))
-    ?? results.find(item => withoutFirstSeason(normalizeTitle(item.name)) === withoutFirstSeason(wanted));
-}
-
-export async function scanPlaybackSources({ title, index, episodeName, episodeNumber, preferred, signal, onUpdate, showUnavailable }: Lookup) {
+export async function scanPlaybackSources({ title, index, year, aliases, episodeName, episodeNumber, preferred, signal, onUpdate, showUnavailable }: Lookup) {
   const state = useAppStore.getState();
   const sources = [...new Map([...state.selectedKeys.map(key => resolveSource(state, key)), preferred?.source]
     .filter((source): source is SourceConfig => Boolean(source && isPlayableVodSource(source)
@@ -105,7 +99,7 @@ export async function scanPlaybackSources({ title, index, episodeName, episodeNu
   };
   const process = (source: SourceConfig, results: SearchResultItem[], failed: boolean) => {
     if (signal.aborted || pending.has(source.key)) return;
-    const result = matchTitle(title, results);
+    const result = pickVodCandidate(title, results, year, aliases);
     if (result) inspect(source, result.vodId, result.name);
     else update({ source, id: '', title, check: { status: failed ? 'no-detail' : 'no-match' } });
   };
@@ -119,8 +113,16 @@ export async function scanPlaybackSources({ title, index, episodeName, episodeNu
     if (!category) return;
     update({ source, id: '', title, check: { status: 'checking' } });
     try {
-      const response = await api.shortDramaSearch(category, title, AbortSignal.any([signal, AbortSignal.timeout(7500)]));
-      const match = response.items.find(item => normalizeTitle(item.title) === normalizeTitle(title));
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(7500)]);
+      const find = (items: { title: string; id: string }[]) =>
+        pickVodCandidate(title, items.map(item => ({ ...item, name: item.title })), year, aliases);
+      const response = await api.shortDramaSearch(category, title, deadline);
+      let match = find(response.items);
+      if (!match) {
+        const fallback = await Promise.all(vodAlternateQueries(title, aliases).map(keyword =>
+          api.shortDramaSearch(category, keyword, deadline).then(value => value.items).catch(() => [])));
+        match = find(fallback.flat());
+      }
       if (match) inspect(source, match.id, match.title);
       else update({ source, id: '', title, check: { status: 'no-match' } });
     } catch {
@@ -130,7 +132,7 @@ export async function scanPlaybackSources({ title, index, episodeName, episodeNu
   const others = sources.filter(source => !pending.has(source.key));
   if (others.length) {
     const result = await api.search(title, others, state.yellowFilter, {
-      signal,
+      signal, year, aliases,
       onSource: outcome => {
         const source = others.find(item => item.key === outcome.sourceKey);
         if (source) process(source, outcome.list, !outcome.ok);

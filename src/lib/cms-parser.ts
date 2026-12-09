@@ -1,4 +1,6 @@
 import type { SearchResultItem, VideoDetail } from './types';
+import { matchVodCandidate, vodTitleKey } from './vod-title';
+export { isSameVodTitle, vodAlternateQueries } from './vod-title';
 
 /**
  * Apple CMS（苹果CMS）资源站响应解析
@@ -17,6 +19,12 @@ export function cmsRequestHeaders(): Record<string, string> {
   return { ...UA_HEADERS };
 }
 
+function readVodAliases(value: unknown): string[] {
+  return typeof value === 'string'
+    ? value.split(/[/／、;；|]/u).map(name => name.trim()).filter(name => name && name.length <= 100).slice(0, 12)
+    : [];
+}
+
 /** 搜索响应 → 统一结果列表 */
 export function parseSearchList(
   data: unknown,
@@ -30,14 +38,16 @@ export function parseSearchList(
   }
   return (Array.isArray(list) ? list : []).map((item) => {
     const vod = item as Record<string, unknown>;
+    const aliases = readVodAliases(vod.vod_sub);
     return {
       sourceKey: source.key,
       sourceName: source.name,
       vodId: String(vod.vod_id ?? ''),
       name: String(vod.vod_name ?? ''),
+      ...(aliases.length ? { aliases } : {}),
       pic: typeof vod.vod_pic === 'string' ? vod.vod_pic : undefined,
       typeName: typeof vod.type_name === 'string' ? vod.type_name : undefined,
-      year: typeof vod.vod_year === 'string' ? vod.vod_year : undefined,
+      year: typeof vod.vod_year === 'string' || typeof vod.vod_year === 'number' ? String(vod.vod_year) : undefined,
       area: typeof vod.vod_area === 'string' ? vod.vod_area : undefined,
       remarks: typeof vod.vod_remarks === 'string' ? vod.vod_remarks : undefined,
       sourceUrl: source.url,
@@ -110,10 +120,11 @@ export function parseDetail(
     ...(lines.length ? { lines, lineId: selected?.id } : {}),
     videoInfo: {
       title: str(vod.vod_name),
+      aliases: readVodAliases(vod.vod_sub),
       cover: str(vod.vod_pic),
       desc: str(vod.vod_content),
       typeName: str(vod.type_name),
-      year: str(vod.vod_year),
+      year: typeof vod.vod_year === 'number' ? String(vod.vod_year) : str(vod.vod_year),
       area: str(vod.vod_area),
       director: str(vod.vod_director),
       actor: str(vod.vod_actor),
@@ -191,25 +202,6 @@ export function normalizeTitle(s: string): string {
   return s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 }
 
-// Explicit alternate titles for the same season, not fuzzy matches to the original series.
-const SECOND_SIGNAL_TITLES = new Set([
-  '第二个信号', '第二個信號', '第二次信号', '第二次信號',
-  '信号第二季', '信號第二季', '信号第2季', '信號第2季', '信号2', '信號2',
-  'The Second Signal', 'Second Signal', 'Signal Part 2', '두 번째 시그널',
-].map(normalizeTitle));
-
-export function isSameVodTitle(first: string, second: string): boolean {
-  const a = normalizeTitle(first);
-  const b = normalizeTitle(second);
-  return Boolean(a && b && (a === b || (SECOND_SIGNAL_TITLES.has(a) && SECOND_SIGNAL_TITLES.has(b))));
-}
-
-export function vodAlternateQueries(title: string): string[] {
-  const key = normalizeTitle(title);
-  if (!SECOND_SIGNAL_TITLES.has(key)) return [];
-  return ['信号 第二季', '第二个信号'].filter(query => normalizeTitle(query) !== key);
-}
-
 /**
  * 仅将独立数字或明确的「第 N 季」后缀作为季数别名。
  *
@@ -272,13 +264,13 @@ interface PreparedQuery {
 }
 
 function prepareQuery(wd: string): PreparedQuery | undefined {
-  const normalized = normalizeTitle(wd);
+  const normalized = vodTitleKey(wd);
   if (!normalized) return undefined;
   return {
     normalized,
     // 查询侧允许「庆余年2」这种无空格写法
-    season: parseSeasonSuffix(wd, false, false),
-    tokens: wd.trim().split(/\s+/).map(normalizeTitle).filter(Boolean),
+    season: parseSeasonSuffix(wd.normalize('NFKC').replace(/兩/gu, '两'), false, false),
+    tokens: wd.trim().split(/\s+/).map(vodTitleKey).filter(Boolean),
   };
 }
 
@@ -288,15 +280,14 @@ function matchesPrepared(nName: string, query: PreparedQuery): boolean {
 }
 
 function isRelevantPrepared(name: string, query: PreparedQuery): boolean {
-  const nName = normalizeTitle(name);
+  const nName = vodTitleKey(name);
   if (!nName) return false;
-  if (SECOND_SIGNAL_TITLES.has(query.normalized) && SECOND_SIGNAL_TITLES.has(nName)) return true;
   const titleSeason = parseSeasonSuffix(name, true);
   if (query.season && titleSeason) {
     if (query.season.season !== titleSeason.season) return false;
     if (query.season.explicit || titleSeason.explicit) {
       const baseQuery = prepareQuery(query.season.base);
-      if (baseQuery) return matchesPrepared(normalizeTitle(titleSeason.base), baseQuery);
+      if (baseQuery) return matchesPrepared(vodTitleKey(titleSeason.base), baseQuery);
     }
   }
   return matchesPrepared(nName, query);
@@ -310,14 +301,14 @@ function isRelevantPrepared(name: string, query: PreparedQuery): boolean {
 export function isRelevant(name: string, wd: string): boolean {
   const query = prepareQuery(wd);
   if (!query) return true;
-  return isRelevantPrepared(name, query);
+  return matchVodCandidate(wd, { name }) || isRelevantPrepared(name, query);
 }
 
 /** 丢弃无关结果；即使全部不相关，也不能返回源站的原始目录。 */
-export function filterRelevantResults<T extends { name?: string }>(items: T[], wd: string): T[] {
+export function filterRelevantResults<T extends { name?: string; aliases?: string[]; year?: string }>(items: T[], wd: string): T[] {
   const query = prepareQuery(wd);
   if (!query) return items;
-  return items.filter((item) => isRelevantPrepared(item.name || '', query));
+  return items.filter((item) => matchVodCandidate(wd, { ...item, name: item.name || '' }) || isRelevantPrepared(item.name || '', query));
 }
 
 export function cmsListUrl(base: string, params: Record<string, string>): string {

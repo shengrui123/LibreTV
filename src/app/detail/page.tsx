@@ -14,7 +14,7 @@ import { EmptyState, ErrorState } from '@/components/states';
 import { useAuth } from '@/components/auth';
 import { useAppStore, resolveSource, isSourceDisabled, isInDisabledSubscription } from '@/lib/store';
 import { api } from '@/lib/client-api';
-import { isSameVodTitle } from '@/lib/cms-parser';
+import { matchVodCandidate } from '@/lib/vod-title';
 import { cn, isPlayableVodSource } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useToast } from '@/components/toast';
@@ -49,7 +49,7 @@ function DetailContent() {
         {!valid ? <div className="pt-28 px-6"><button onClick={back} className="btn-ghost btn-sm mb-6"><Icon name="chevronLeft" className="w-4 h-4" /> 返回</button><EmptyState icon="alert" title="详情链接不完整" description="请返回首页重新选择影片" /></div> : isSource ? (
           <UnifiedSourceDetail id={id} title={title} cover={cover} sourceKey={sourceKey} sourceUrl={sourceUrl} sourceName={sourceName} onBack={back} />
         ) : (
-          <RecommendationDetail item={{ id, title, cover, rating: params.get('rating') || undefined, isTv: params.get('tv') === '1' }} onBack={back} />
+          <RecommendationDetail item={{ id, title, cover, year: params.get('year') || undefined, rating: params.get('rating') || undefined, isTv: params.get('tv') === '1' }} onBack={back} />
         )}
       </main>
     </div>
@@ -146,7 +146,7 @@ function useVideoFrames(title: string, episodeUrl?: string, enabled = true) {
       }
       const state = useAppStore.getState();
       const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
-      const matches = episodeUrl ? [] : (sources.length ? (await api.search(title, sources, state.yellowFilter, { signal: controller.signal })).list.filter((item) => isSameVodTitle(item.name, title)) : []);
+      const matches = episodeUrl ? [] : (sources.length ? (await api.search(title, sources, state.yellowFilter, { signal: controller.signal })).list.filter((item) => matchVodCandidate(title, item)) : []);
       const candidates: ({ url: string } | { item: SearchResultItem; source: SourceConfig })[] = episodeUrl ? [{ url: episodeUrl }] : matches.flatMap((item) => { const source = sources.find((entry) => entry.key === item.sourceKey); return source ? [{ item, source }] : []; });
       for (const candidate of candidates) {
         if (controller.signal.aborted) return;
@@ -216,6 +216,7 @@ function RecommendationDetail({ item, onBack, playbackSource }: { item: DoubanIt
   }, [trailer]);
   const playNow = (index = 0, episodeName?: string) => {
     const params = new URLSearchParams({ auto: '1', title: item.title, index: String(index) });
+    if (item.year) params.set('year', item.year);
     const selectedName = episodeName || sourceDetail?.episodeNames?.[index];
     if (selectedName) params.set('episodeName', selectedName);
     if (playbackSource) {
@@ -383,7 +384,7 @@ function RecommendedEpisodes({ title, cover, count, onPlay }: { title: string; c
       const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
       if (!sources.length) return null;
       const result = await api.search(title, sources, state.yellowFilter, { signal });
-      for (const match of result.list.filter((item) => isSameVodTitle(item.name, title))) {
+      for (const match of result.list.filter((item) => matchVodCandidate(title, item))) {
         const source = sources.find((entry) => entry.key === match.sourceKey);
         if (!source) continue;
         try {

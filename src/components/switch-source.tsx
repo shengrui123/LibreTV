@@ -29,7 +29,7 @@ function priority(candidate: PlaybackSource) {
 }
 
 export function SwitchSourceModal({
-  currentTitle, currentSourceKey, currentVodId, currentLineId, currentIndex, currentEpisodeName,
+  currentTitle, currentSourceKey, currentVodId, currentLineId, currentIndex, currentEpisodeName, currentYear, currentAliases,
   getCurrentPosition, failureReason, failedSources, onClose,
 }: {
   currentTitle: string;
@@ -38,6 +38,8 @@ export function SwitchSourceModal({
   currentLineId?: string;
   currentIndex: number;
   currentEpisodeName?: string;
+  currentYear?: string;
+  currentAliases?: string[];
   getCurrentPosition?: () => number | undefined;
   failureReason?: string;
   failedSources?: ReadonlySet<string>;
@@ -70,6 +72,8 @@ export function SwitchSourceModal({
     setSearching(true);
     void scanPlaybackSources({
       title: currentTitle,
+      year: currentYear,
+      aliases: currentAliases,
       index: currentIndex,
       episodeName: currentEpisodeName,
       signal: controller.signal,
@@ -87,7 +91,7 @@ export function SwitchSourceModal({
       if (!controller.signal.aborted) setSearching(false);
     });
     return () => controller.abort();
-  }, [currentTitle, currentIndex, currentEpisodeName, retry]);
+  }, [currentTitle, currentIndex, currentEpisodeName, currentYear, currentAliases, retry]);
 
   const sorted = useMemo(() => {
     const bySource = new Map<string, PlaybackSource[]>();

@@ -1,26 +1,37 @@
 import { NextResponse } from 'next/server';
+import { Converter } from 'opencc-js/cn2t';
 import { guardRequest } from '@/lib/api-guard';
 import { publicVodSource, resolveVodUpstream, usesBuiltinVod } from '@/lib/builtin-vod';
-import { cmsListUrl, cmsRequestHeaders, filterAdultResults, filterRelevantResults, isSameVodTitle, normalizeTitle, parseSearchList, vodAlternateQueries } from '@/lib/cms-parser';
+import { cmsListUrl, cmsRequestHeaders, filterAdultResults, filterRelevantResults, normalizeTitle, parseSearchList } from '@/lib/cms-parser';
 import { fetchUpstream, getCache, setCache } from '@/lib/fetch-utils';
+import { matchVodCandidate, vodAlternateQueries, vodReleaseYear } from '@/lib/vod-title';
 import { checkUpstreamAllowed } from '@/lib/ssrf';
+import { VOD_SEARCH_BATCH_SIZE } from '@/lib/types';
 import type { SearchResponse, SearchStreamEvent, SourceConfig, SourceSearchOutcome } from '@/lib/types';
 
 export const runtime = 'nodejs';
+const traditionalTitle = Converter({ from: 'cn', to: 't' });
 
 interface SearchBody {
   wd: string;
   sources: SourceConfig[];
   filterAdult?: boolean;
+  year?: string;
+  aliases?: unknown;
+}
+
+interface TitleHints {
+  year?: string;
+  aliases: string[];
 }
 
 /** 搜索结果短缓存：同一关键词 + 同一组源在 TTL 内直接返回（播放页返回搜索页等场景） */
 const SEARCH_CACHE_TTL = 60 * 1000;
 
 /** 缓存键：wd + 成人过滤 + 排序后的源地址集合（直接用完整字符串，避免哈希碰撞串缓存） */
-function searchCacheKey(wd: string, sources: SourceConfig[], filterAdult: boolean): string {
+function searchCacheKey(wd: string, sources: SourceConfig[], filterAdult: boolean, hints: TitleHints): string {
   const urls = sources.map((s) => JSON.stringify([s.key, s.name, s.isAdult, s.url.replace(/\/+$/, '')])).sort().join('|');
-  return `search:${wd}\n${filterAdult ? 1 : 0}\n${urls}`;
+  return `search:${JSON.stringify([wd, hints])}\n${filterAdult ? 1 : 0}\n${urls}`;
 }
 
 /**
@@ -57,7 +68,7 @@ function isTimeoutError(err: unknown): boolean {
  * 整源受 SEARCH_SOURCE_TIMEOUT_MS 总死线约束。
  * 旧版在浏览器里打满 N 个请求（暴露用户 IP、无法缓存、超时失控），现全部上移。
  */
-async function searchSource(source: SourceConfig, wd: string): Promise<SourceSearchOutcome> {
+async function searchSource(source: SourceConfig, wd: string, hints: TitleHints): Promise<SourceSearchOutcome> {
   const start = Date.now();
   const finish = (outcome: Omit<SourceSearchOutcome, 'ms'>): SourceSearchOutcome => ({
     ...outcome,
@@ -121,11 +132,11 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
       );
       list.push(...extraPages.flat());
     }
-    if (!list.some(item => isSameVodTitle(item.name, wd))) {
-      const alternateLists = await Promise.all(vodAlternateQueries(wd).map(async keyword => {
+    if (!list.some(item => matchVodCandidate(wd, item, hints.year, hints.aliases))) {
+      const alternateLists = await Promise.all(vodAlternateQueries(wd, hints.aliases, traditionalTitle).map(async keyword => {
         try {
           const matches = parseSearchList(await fetchPage(1, keyword, 2500), displaySource);
-          return matches.filter(item => isSameVodTitle(item.name, wd));
+          return matches.filter(item => matchVodCandidate(wd, item, hints.year, hints.aliases));
         } catch { return []; }
       }));
       list.push(...alternateLists.flat());
@@ -161,7 +172,7 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
 }
 
 /** 合并 + 去重 + 过滤 + 排序，stream 与非 stream 两种模式共用 */
-function aggregateOutcomes(outcomes: SourceSearchOutcome[], wd: string, filterAdult: boolean): SearchResponse {
+function aggregateOutcomes(outcomes: SourceSearchOutcome[], wd: string, filterAdult: boolean, hints: TitleHints): SearchResponse {
   const seen = new Set<string>();
   let list = outcomes.flatMap((o) => o.list).filter((item) => {
     const key = `${item.sourceKey}_${item.vodId}`;
@@ -172,7 +183,7 @@ function aggregateOutcomes(outcomes: SourceSearchOutcome[], wd: string, filterAd
 
   list = filterAdultResults(list, filterAdult);
   // 部分源站做分词/OR 模糊搜索（搜「摔跤吧！爸爸」返回一堆「爸爸XXX」），按关键词过滤
-  list = filterRelevantResults(list, wd);
+  list = hints.year || hints.aliases.length ? list.filter(item => matchVodCandidate(wd, item, hints.year, hints.aliases)) : filterRelevantResults(list, wd);
 
   // 精确命中（忽略标点差异）排在最前，其余按名称（与旧版一致），名称相同按源名
   const exact = normalizeTitle(wd);
@@ -209,21 +220,26 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: '请求格式错误' }, { status: 400 });
   }
 
-  const wd = (body.wd || '').trim();
+  const wd = typeof body?.wd === 'string' ? body.wd.trim() : '';
   if (!wd || wd.length > 100) {
     return NextResponse.json({ error: '搜索关键词无效' }, { status: 400 });
   }
   if (!Array.isArray(body.sources) || body.sources.length === 0) {
     return NextResponse.json({ error: '请至少选择一个点播源' }, { status: 400 });
   }
-  const sources = [...new Map(body.sources.slice(0, 50).flatMap(entry => {
+  const sources = [...new Map(body.sources.slice(0, VOD_SEARCH_BATCH_SIZE).flatMap(entry => {
     const source = resolveVodUpstream(entry);
     return source ? [[source.key, source] as const] : [];
   })).values()];
   if (!sources.length) return NextResponse.json({ error: '没有可用点播源' }, { status: 400 });
   const filterAdult = body.filterAdult !== false;
 
-  const cacheKey = searchCacheKey(wd, sources, filterAdult);
+  const hints: TitleHints = {
+    year: typeof body.year === 'string' ? vodReleaseYear(body.year) : undefined,
+    aliases: Array.isArray(body.aliases) ? body.aliases.slice(0, 8).flatMap(value =>
+      typeof value === 'string' && value.length <= 100 && value.trim() ? [value.trim()] : []) : [],
+  };
+  const cacheKey = searchCacheKey(wd, sources, filterAdult, hints);
   const cached = getCache<SearchResponse>(cacheKey);
   if (cached) {
     // 流式模式下缓存命中也要走 done 事件，客户端解析逻辑保持单一
@@ -238,8 +254,8 @@ export async function POST(req: Request) {
 
   const isStream = new URL(req.url).searchParams.get('stream') === '1';
   if (!isStream) {
-    const outcomes = await Promise.all(sources.map((source) => searchSource(source, wd)));
-    const payload = aggregateOutcomes(outcomes, wd, filterAdult);
+    const outcomes = await Promise.all(sources.map((source) => searchSource(source, wd, hints)));
+    const payload = aggregateOutcomes(outcomes, wd, filterAdult, hints);
     setCache(cacheKey, payload, SEARCH_CACHE_TTL);
     return NextResponse.json(payload);
   }
@@ -261,15 +277,15 @@ export async function POST(req: Request) {
       const outcomes: SourceSearchOutcome[] = new Array(sources.length);
       await Promise.all(
         sources.map(async (source, i) => {
-          const outcome = await searchSource(source, wd);
+          const outcome = await searchSource(source, wd, hints);
           outcomes[i] = outcome;
           // 中间结果与最终结果共用去重和过滤规则，避免无关/成人条目短暂出现在页面上。
-          const { list } = aggregateOutcomes([outcome], wd, filterAdult);
+          const { list } = aggregateOutcomes([outcome], wd, filterAdult, hints);
           send({ type: 'source', ...outcome, list });
         })
       );
 
-      const payload = aggregateOutcomes(outcomes, wd, filterAdult);
+      const payload = aggregateOutcomes(outcomes, wd, filterAdult, hints);
       setCache(cacheKey, payload, SEARCH_CACHE_TTL);
       send({ type: 'done', list: payload.list, failures: payload.failures });
       closed = true;

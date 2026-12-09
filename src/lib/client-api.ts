@@ -1,5 +1,7 @@
 'use client';
 
+import { VOD_SEARCH_BATCH_SIZE } from './types';
+
 import type { PlaybackCheck } from './playback-fallback';
 
 import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, DoubanAbstract, DoubanItem, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult } from './types';
@@ -128,19 +130,38 @@ export const api = {
     wd: string,
     sources: SourceConfig[],
     filterAdult: boolean,
-    opts?: { signal?: AbortSignal; onSource?: (outcome: SourceSearchOutcome) => void }
+    opts?: { signal?: AbortSignal; onSource?: (outcome: SourceSearchOutcome) => void; year?: string; aliases?: string[] }
   ): Promise<SearchResponse> => {
     const signal = opts?.signal;
     const onSource = opts?.onSource;
-    if (!onSource) {
-      return request<SearchResponse>('/api/search', {
+    const hints = { year: opts?.year, aliases: opts?.aliases };
+    const fetchBatch = (batch: SourceConfig[]) => onSource
+      ? searchStream(wd, batch, filterAdult, onSource, signal, hints)
+      : request<SearchResponse>('/api/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ wd, sources, filterAdult }),
+        body: JSON.stringify({ wd, sources: batch, filterAdult, ...hints }),
         signal,
       });
-    }
-    return searchStream(wd, sources, filterAdult, onSource, signal);
+    const unique = [...new Map(sources.map(source => [source.key, source])).values()];
+    if (unique.length <= VOD_SEARCH_BATCH_SIZE) return fetchBatch(unique);
+
+    // Preserve the server's per-request cap without silently dropping enabled sources after it.
+    const batches = Array.from({ length: Math.ceil(unique.length / VOD_SEARCH_BATCH_SIZE) },
+      (_, index) => unique.slice(index * VOD_SEARCH_BATCH_SIZE, (index + 1) * VOD_SEARCH_BATCH_SIZE));
+    const settled = await Promise.allSettled(batches.map(fetchBatch));
+    if (signal?.aborted) throw signal.reason;
+    const result: SearchResponse = { list: [], failures: [] };
+    settled.forEach((batch, index) => {
+      if (batch.status === 'fulfilled') {
+        result.list.push(...batch.value.list);
+        result.failures.push(...batch.value.failures);
+      } else {
+        const error = batch.reason instanceof Error ? batch.reason.message : '请求失败';
+        result.failures.push(...batches[index].map(source => ({ sourceKey: source.key, error })));
+      }
+    });
+    return result;
   },
 
   detail: (id: string, source: SourceConfig, signal?: AbortSignal) => {
@@ -352,12 +373,13 @@ async function searchStream(
   sources: SourceConfig[],
   filterAdult: boolean,
   onSource: (outcome: SourceSearchOutcome) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  hints?: { year?: string; aliases?: string[] }
 ): Promise<SearchResponse> {
   const res = await fetch('/api/search?stream=1', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ wd, sources, filterAdult }),
+    body: JSON.stringify({ wd, sources, filterAdult, ...hints }),
     signal,
   });
     throwForAuthStatus(res);

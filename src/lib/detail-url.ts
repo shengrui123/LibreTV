@@ -4,6 +4,7 @@ export function buildRecommendationDetailUrl(item: DoubanItem, returnTo?: string
   const p = new URLSearchParams({ kind: 'recommendation', id: item.id, title: item.title });
   if (item.cover) p.set('cover', item.cover);
   if (item.rating) p.set('rating', item.rating);
+  if (item.year) p.set('year', item.year);
   if (item.isTv) p.set('tv', '1');
   if (returnTo) p.set('returnTo', returnTo);
   return `/detail?${p}`;

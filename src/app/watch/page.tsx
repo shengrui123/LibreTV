@@ -75,6 +75,7 @@ function AutoResolve() {
     return unsubscribe;
   }, []);
   const title = params.get('title') || '';
+  const year = params.get('year') || undefined;
   const episodeName = params.get('episodeName') || '';
   const episodeNumber = Number(params.get('episodeNumber')) || 0;
   const index = Math.max(0, parseInt(params.get('index') || '0', 10) || 0);
@@ -83,7 +84,7 @@ function AutoResolve() {
   const sourceUrl = params.get('sourceUrl') || '';
   const detailUrl = params.get('detail') || '';
   const query = useQuery({
-    queryKey: ['auto-play', title, episodeName, episodeNumber, index, sourceKey, vodId, sourceUrl, detailUrl, selectedKeys],
+    queryKey: ['auto-play', title, year, episodeName, episodeNumber, index, sourceKey, vodId, sourceUrl, detailUrl, selectedKeys],
     enabled: !!verified && hydrated,
     retry: false, staleTime: 0,
     queryFn: async ({ signal }) => {
@@ -93,7 +94,7 @@ function AutoResolve() {
         ? resolveSource(state, sourceKey, { url: sourceUrl || undefined, detail: detailUrl || undefined })
         : undefined;
       const best = await firstPlaybackSource({
-        title, index, episodeName, episodeNumber, signal,
+        title, index, year, episodeName, episodeNumber, signal,
         preferred: hinted ? { source: hinted, id: vodId } : undefined,
       });
       if (!best || best.index === undefined || !best.detail) throw new Error('未找到能连接的播放线路');
@@ -112,7 +113,7 @@ function AutoResolve() {
   }, [query.data, router, title]);
   return <main className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-6"><button className="btn-icon-glass absolute left-4 top-4" aria-label="返回" onClick={() => { if (window.history.length > 1) router.back(); else router.push('/'); }}><Icon name="chevronLeft" className="w-5 h-5" /></button>{query.isError ? <><p role="alert" className="text-center">{query.error instanceof Error ? query.error.message : '查找播放资源失败'}</p><button className="btn-ghost mt-4" onClick={() => void query.refetch()}>重试</button></> : <><Spinner size="lg" /><p role="status" className="mt-4 text-white/70">正在查找播放资源…</p></>}
     {title && verified && <button type="button" className="btn-ghost mt-4" onClick={() => { manualSourceRef.current = true; setSourcesOpen(true); }}>选择播放源</button>}
-    {sourcesOpen && <SwitchSourceModal currentTitle={title} currentSourceKey={sourceKey} currentVodId={vodId}
+    {sourcesOpen && <SwitchSourceModal currentTitle={title} currentYear={year} currentSourceKey={sourceKey} currentVodId={vodId}
       currentIndex={episodeNumber ? episodeNumber - 1 : index} currentEpisodeName={episodeName || undefined}
       onClose={() => { setSourcesOpen(false); manualSourceRef.current = false; }} />}
   </main>;
@@ -541,6 +542,8 @@ function WatchContent() {
       {switchReason !== null && (
         <SwitchSourceModal
           currentTitle={videoTitle}
+          currentYear={detailQuery.data?.videoInfo.year}
+          currentAliases={detailQuery.data?.videoInfo.aliases}
           currentSourceKey={sourceKey}
           currentVodId={vodId}
           currentLineId={lineId}
