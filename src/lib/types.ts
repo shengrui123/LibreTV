@@ -40,7 +40,16 @@ export interface VideoInfo {
   sourceUrl?: string;
 }
 
+export interface VideoLine {
+  id: string;
+  name: string;
+  episodes: string[];
+  episodeNames?: string[];
+}
+
 export interface VideoDetail {
+  lineId?: string;
+  lines?: VideoLine[];
   totalEpisodes?: number;
   episodeSiteLinks?: string[];
   episodes: string[];

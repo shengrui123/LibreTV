@@ -17,6 +17,8 @@ const statuses = {
   'no-episode': '缺少这一集',
   'no-match': '未找到同名影片',
   'no-detail': '片源暂无响应',
+  'not-configured': '尚无可接入的接口',
+  filtered: '已开启成人内容过滤',
 } as const;
 
 function priority(candidate: PlaybackSource) {
@@ -27,12 +29,13 @@ function priority(candidate: PlaybackSource) {
 }
 
 export function SwitchSourceModal({
-  currentTitle, currentSourceKey, currentVodId, currentIndex, currentEpisodeName,
+  currentTitle, currentSourceKey, currentVodId, currentLineId, currentIndex, currentEpisodeName,
   getCurrentPosition, failureReason, failedSources, onClose,
 }: {
   currentTitle: string;
   currentSourceKey: string;
   currentVodId: string;
+  currentLineId?: string;
   currentIndex: number;
   currentEpisodeName?: string;
   getCurrentPosition?: () => number | undefined;
@@ -70,29 +73,45 @@ export function SwitchSourceModal({
       index: currentIndex,
       episodeName: currentEpisodeName,
       signal: controller.signal,
-      onUpdate: candidate => setRows(previous => ({ ...previous, [candidate.source.key]: candidate })),
+      showUnavailable: true,
+      onUpdate: candidate => setRows(previous => {
+        const rowKey = candidate.source.key;
+        if (candidate.index === undefined) {
+          return { ...previous, [rowKey]: candidate };
+        }
+        const updated = { ...previous, [rowKey + ':' + (candidate.lineId ?? '')]: candidate };
+        delete updated[rowKey];
+        return updated;
+      }),
     }).catch(() => {}).finally(() => {
       if (!controller.signal.aborted) setSearching(false);
     });
     return () => controller.abort();
   }, [currentTitle, currentIndex, currentEpisodeName, retry]);
 
-  const sorted = useMemo(() => Object.values(rows).sort((a, b) =>
-    Number(failedSources?.has(a.source.key) ?? false) - Number(failedSources?.has(b.source.key) ?? false)
-    || priority(a) - priority(b)
-    || a.source.name.localeCompare(b.source.name, 'zh-Hans-CN')
-  ), [rows, failedSources]);
+  const sorted = useMemo(() => {
+    const bySource = new Map<string, PlaybackSource[]>();
+    for (const row of Object.values(rows)) {
+      const options = bySource.get(row.source.key) ?? [];
+      options.push(row);
+      bySource.set(row.source.key, options);
+    }
+    return [...bySource.values()].sort(([a], [b]) =>
+      Number(failedSources?.has(a.source.key) ?? false) - Number(failedSources?.has(b.source.key) ?? false)
+      || Math.min(...bySource.get(a.source.key)!.map(priority)) - Math.min(...bySource.get(b.source.key)!.map(priority))
+      || a.source.name.localeCompare(b.source.name, 'zh-Hans-CN'));
+  }, [rows, failedSources]);
 
   function play(candidate: PlaybackSource) {
     if (!candidate.detail || candidate.index === undefined) return;
     const { source, id, detail, index } = candidate;
     queryClient.setQueryData(['detail', source.key, id, source.url], detail);
     if (candidate.check.status === 'reachable' && candidate.check.format) {
-      queryClient.setQueryData(['playback-format', detail.episodes[index]], candidate.check.format);
+      queryClient.setQueryData(['playback-format', candidate.url], candidate.check.format);
     }
     const position = playbackPosition(getCurrentPosition?.());
     onClose();
-    router.replace(buildWatchUrl({ sourceKey: source.key, vodId: id, index, position, title: currentTitle,
+    router.replace(buildWatchUrl({ sourceKey: source.key, vodId: id, line: candidate.lineId, index, position, title: currentTitle,
       sourceUrl: source.url, detail: source.detail }), { scroll: false });
   }
 
@@ -115,30 +134,38 @@ export function SwitchSourceModal({
           <p role="alert" className="shrink-0 px-5 pt-3 text-sm text-amber-200/90 sm:px-6">当前线路播放失败，请选另一条线路。</p>
         )}
         <div className="min-h-0 overflow-y-auto px-3 py-3 sm:px-4">
-          {sorted.map(candidate => {
-            const current = candidate.source.key === currentSourceKey && candidate.id === currentVodId;
-            const failed = (current && !!failureReason) || failedSources?.has(candidate.source.key);
-            const canSwitch = !current && candidate.index !== undefined;
-            const status = failed ? '本集播放失败' : statuses[candidate.check.status];
+          {sorted.map(options => {
+            const candidate = options[0];
+            const sameVideo = candidate.source.key === currentSourceKey && candidate.id === currentVodId;
+            const failed = sameVideo && !!failureReason;
+            const best = [...options].sort((a, b) => priority(a) - priority(b))[0];
             return (
-              <div className="flex min-h-[55px] items-center gap-3 rounded-xl px-2.5 py-2" key={candidate.source.key}>
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white/[.07] text-white/55">
-                  <Icon name="server" className="size-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{candidate.source.name}
-                    {current && <span className="ml-2 text-xs font-normal text-white/45">当前</span>}
-                  </p>
-                  <p className={cn('truncate text-xs', failed ? 'text-amber-200/80' : 'text-white/50')}>
-                    {status}{candidate.check.status === 'blocked' && !failed && candidate.check.httpStatus ? ` · ${candidate.check.httpStatus}` : ''}
-                    {candidate.check.status === 'reachable' && !failed && candidate.check.ms !== undefined && ` · ${candidate.check.ms} ms`}
+              <div className="rounded-xl border border-white/10 bg-white/[.04] px-3 py-3 [&+&]:mt-2" key={candidate.source.key}>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="truncate text-sm font-medium">{candidate.source.name}</p>
+                  <p className={cn('shrink-0 text-xs', failed ? 'text-amber-200/80' : 'text-white/55')}>
+                    {sameVideo && !failureReason ? '当前播放源' : statuses[best.check.status]}
                   </p>
                 </div>
-                {canSwitch && (
-                  <button type="button" aria-label={`播放 ${candidate.source.name}`} onClick={() => play(candidate)}
-                    className="min-h-9 shrink-0 rounded-full bg-white/10 px-3.5 text-xs font-medium hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white">
-                    {failed || candidate.check.status === 'blocked' ? '重试' : candidate.check.status === 'checking' ? '尝试' : '播放'}
-                  </button>
+                {options.some(option => option.index !== undefined) && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {options.filter(option => option.index !== undefined).map(option => {
+                      const current = sameVideo && (option.lineId || '') === (currentLineId || '');
+                      const blocked = option.check.status === 'blocked' || current && failed;
+                      const label = option.lineName || '默认线路';
+                      return (
+                        <button type="button" key={option.lineId || 'default'} onClick={() => play(option)}
+                          aria-current={current ? 'true' : undefined}
+                          aria-label={`${candidate.source.name} · ${label}`}
+                          title={statuses[option.check.status]}
+                          disabled={current}
+                          className={cn('min-h-8 rounded-full border border-white/10 bg-white/[.07] px-3 text-xs font-medium hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50',
+                            blocked && 'text-amber-200/85')}>
+                          {label}{current ? ' · 当前' : blocked ? ' · 重试' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             );

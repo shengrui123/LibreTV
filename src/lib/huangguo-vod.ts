@@ -7,7 +7,7 @@ import { runWeBox } from './webox-runtime';
 const idPattern = /^\/video\/[1-9]\d{0,18}\/$/;
 
 interface Episode { id: string; name: string }
-interface Line { id: string; episodes: Episode[] }
+interface Line { id: string; name?: string; episodes: Episode[] }
 interface Detail { id: string; title: string; poster?: unknown; groups: Line[] }
 export interface HuangguoStream {
   url: string;
@@ -75,12 +75,22 @@ async function getDetail(id: string, signal: AbortSignal) {
 
 export async function huangguoDetail(id: string, signal: AbortSignal): Promise<VideoDetail | null> {
   const detail = await getDetail(id, signal);
-  const line = detail?.groups.findIndex(group => Array.isArray(group.episodes) && group.episodes.length > 0) ?? -1;
-  if (!detail || line < 0) return null;
-  const episodes = detail.groups[line].episodes;
+  if (!detail) return null;
+  const lines = detail.groups.flatMap((group, line) => Array.isArray(group.episodes) && group.episodes.length
+    ? [{
+        id: String(line),
+        name: group.name || `线路 ${line + 1}`,
+        episodes: group.episodes.map((_, index) => '/api/huangguo-media?' + new URLSearchParams({ id, line: String(line), index: String(index) })),
+        episodeNames: group.episodes.map(episode => episode.name),
+      }]
+    : []);
+  const first = lines[0];
+  if (!first) return null;
   return {
-    episodes: episodes.map((_, index) => '/api/huangguo-media?' + new URLSearchParams({ id, line: String(line), index: String(index) })),
-    episodeNames: episodes.map(episode => episode.name),
+    lines,
+    lineId: first.id,
+    episodes: first.episodes,
+    episodeNames: first.episodeNames,
     videoInfo: { title: detail.title, cover: coverFor(detail.poster), sourceKey: HUANGGUO_SOURCE_KEY, sourceName: '黄果短剧' },
   };
 }

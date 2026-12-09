@@ -28,3 +28,8 @@ export interface ShortDramaCatalog {
   items: ShortDramaItem[];
   nextCursor: string | null;
 }
+
+export function shortDramaSourceCategory(key: string): ShortDramaCategory | undefined {
+  if (key === HONGGUO_SOURCE_KEY) return 'hongguo';
+  if (key === HUANGGUO_SOURCE_KEY) return 'huangguo';
+}

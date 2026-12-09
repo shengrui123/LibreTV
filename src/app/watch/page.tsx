@@ -99,9 +99,9 @@ function AutoResolve() {
       if (!best || best.index === undefined || !best.detail) throw new Error('未找到能连接的播放线路');
       queryClient.setQueryData(['detail', best.source.key, best.id, best.source.url], best.detail);
       if (best.check.status === 'reachable' && best.check.format) {
-        queryClient.setQueryData(['playback-format', best.detail.episodes[best.index]], best.check.format);
+        queryClient.setQueryData(['playback-format', best.url], best.check.format);
       }
-      return buildWatchUrl({ sourceKey: best.source.key, vodId: best.id, index: best.index,
+      return buildWatchUrl({ sourceKey: best.source.key, vodId: best.id, line: best.lineId, index: best.index,
         title, sourceUrl: best.source.url, detail: best.source.detail });
     },
   });
@@ -129,6 +129,7 @@ function WatchContent() {
   const sourceKey = searchParams.get('source') || '';
   const vodId = searchParams.get('id') || '';
   const directUrl = searchParams.get('url') || '';
+  const lineParam = searchParams.get('line') || '';
   const titleParam = searchParams.get('title') || '';
   const indexParam = parseInt(searchParams.get('index') || '0', 10) || 0;
 
@@ -179,7 +180,7 @@ function WatchContent() {
   const isShortDrama = isHongguo || isHuangguo;
   const adultFiltered = isHuangguo && store.yellowFilter;
   const detailQuery = useQuery({
-    queryKey: ['detail', sourceKey, vodId, source?.url],
+    queryKey: ['detail', sourceKey, vodId, source?.url ?? ''],
     queryFn: async ({ signal }): Promise<VideoDetail> => {
       if (!isShortDrama) return api.detail(vodId, source!, signal);
       const endpoint = isHuangguo ? '/api/huangguo?' : '/api/hongguo?';
@@ -191,7 +192,10 @@ function WatchContent() {
     staleTime: 5 * 60_000,
   });
 
-  const episodes = useMemo(() => detailQuery.data?.episodes ?? [], [detailQuery.data]);
+  const line = detailQuery.data?.lines?.find(entry => entry.id === lineParam);
+  const lineId = line?.id ?? detailQuery.data?.lineId;
+  const episodeNames = line?.episodeNames ?? detailQuery.data?.episodeNames;
+  const episodes = useMemo(() => line?.episodes ?? detailQuery.data?.episodes ?? [], [line, detailQuery.data]);
   const totalEpisodes = detailQuery.data?.totalEpisodes;
   const videoTitle = titleParam || detailQuery.data?.videoInfo?.title || '未知视频';
 
@@ -516,13 +520,13 @@ function WatchContent() {
                   return official ? (
                     <a key={realIndex} className="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm hover:bg-white/10"
                       href={official} target="_blank" rel="noopener noreferrer">
-                      <span>{detailQuery.data?.episodeNames?.[realIndex]}</span>
+                      <span>{episodeNames?.[realIndex]}</span>
                       <span className="text-faint">在官网观看</span>
                     </a>
                   ) : <EpisodeButton
                     key={realIndex}
                     index={realIndex}
-                    name={detailQuery.data?.episodeNames?.[realIndex]}
+                    name={episodeNames?.[realIndex]}
                     active={realIndex === currentIndex}
                     onClick={() => { goEpisode(realIndex); setEpisodeHost(null); }}
                   />;
@@ -539,8 +543,9 @@ function WatchContent() {
           currentTitle={videoTitle}
           currentSourceKey={sourceKey}
           currentVodId={vodId}
+          currentLineId={lineId}
           currentIndex={currentIndex}
-          currentEpisodeName={detailQuery.data?.episodeNames?.[currentIndex]}
+          currentEpisodeName={episodeNames?.[currentIndex]}
           getCurrentPosition={() => playerApiRef.current?.getCurrentTime()}
           failureReason={switchReason}
           failedSources={failedSources}

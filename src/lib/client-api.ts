@@ -230,6 +230,12 @@ export const api = {
     }
   },
 
+  shortDramaSearch: (category: 'hongguo' | 'huangguo', title: string, signal: AbortSignal) =>
+    request<import('./short-drama').ShortDramaCatalog>(`/api/${category}?` + new URLSearchParams({ q: title }), { signal }),
+
+  shortDramaDetail: (category: 'hongguo' | 'huangguo', id: string, signal: AbortSignal) =>
+    request<VideoDetail>(`/api/${category}?` + new URLSearchParams({ id }), { signal }),
+
   /** 换源：按标题跨源搜索并取详情，附带接口耗时（测速）；支持 signal 以便关闭弹窗时中止在途请求 */
   detailSpeed: async (id: string, source: SourceConfig, signal?: AbortSignal) => {
     const start = performance.now();

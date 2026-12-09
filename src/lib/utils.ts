@@ -100,6 +100,7 @@ export function hostnameOf(url: string): string {
 export function buildWatchUrl(params: {
   sourceKey: string;
   vodId?: string;
+  line?: string;
   index?: number;
   position?: number;
   title?: string;
@@ -110,6 +111,7 @@ export function buildWatchUrl(params: {
   const sp = new URLSearchParams();
   sp.set('source', params.sourceKey);
   if (params.vodId) sp.set('id', params.vodId);
+  if (params.line) sp.set('line', params.line);
   if (typeof params.index === 'number') sp.set('index', String(params.index));
   if (typeof params.position === 'number') sp.set('position', String(params.position));
   if (params.title) sp.set('title', params.title);

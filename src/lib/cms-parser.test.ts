@@ -259,3 +259,17 @@ describe('cmsListUrl', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ source: '4k', ac: 'videolist', wd: 'A & B', pg: '2' });
   });
 });
+
+it('retains named playback lines without changing the default HLS choice', () => {
+  const result = parseDetail({ list: [{
+    vod_name: 'Series',
+    vod_play_from: '网页$$$失效线路$$$高速$$$备用',
+    vod_play_url: '第1集$https://watch.example/series/1$$$invalid$$$第1集$https://cdn.example/fast.m3u8#第2集$https://cdn.example/fast2.m3u8$$$第1集$https://cdn.example/spare.m3u8',
+  }] }, source);
+
+  expect(result.lineId).toBe('2');
+  expect(result.episodes).toEqual(['https://cdn.example/fast.m3u8', 'https://cdn.example/fast2.m3u8']);
+  expect(result.lines?.map(line => [line.id, line.name, line.episodeNames?.[0]])).toEqual([
+    ['0', '网页', '第1集'], ['2', '高速', '第1集'], ['3', '备用', '第1集'],
+  ]);
+});

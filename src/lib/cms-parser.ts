@@ -90,14 +90,24 @@ export function parseDetail(
   if (episodes.length === 0) {
     episodes = extractM3u8FromText(String(vod.vod_content ?? ''));
   }
-  const episodeGroups = String(vod.vod_play_url ?? '').split('$$$').map((group) => group.split('#').flatMap((entry) => {
-    const parts = entry.split('$');
-    return parts.length > 1 && /^https?:\/\//.test(parts[1]) ? [{ name: parts[0], url: parts[1] }] : [];
-  }));
-  const selected = episodeGroups.find((group) => group.length === episodes.length && group.every((entry, i) => entry.url === episodes[i]));
+  const names = String(vod.vod_play_from ?? '').split('$$$');
+  const lines = String(vod.vod_play_url ?? '').split('$$$').flatMap((group, index) => {
+    const entries = group.split('#').flatMap(entry => {
+      const [name, url] = entry.split('$');
+      return url && /^https?:\/\//.test(url) ? [{ name, url }] : [];
+    });
+    return entries.length ? [{
+      id: String(index),
+      name: names[index]?.trim() || `线路 ${index + 1}`,
+      episodes: entries.map(entry => entry.url),
+      episodeNames: entries.map(entry => entry.name),
+    }] : [];
+  });
+  const selected = lines.find(line => line.episodes.length === episodes.length && line.episodes.every((url, i) => url === episodes[i]));
   return {
     episodes,
-    episodeNames: selected?.map((entry) => entry.name),
+    episodeNames: selected?.episodeNames,
+    ...(lines.length ? { lines, lineId: selected?.id } : {}),
     videoInfo: {
       title: str(vod.vod_name),
       cover: str(vod.vod_pic),

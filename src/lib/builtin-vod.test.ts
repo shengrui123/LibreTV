@@ -29,7 +29,7 @@ describe('built-in VOD inventory', () => {
     configure([trusted]);
     vi.stubEnv('BUILTIN_WEBOX_ADAPTER_URL', 'https://adapter.example/api/vod');
     expect(builtinVodDescriptors().map(source => source.key)).toEqual([
-      'builtin_sample', 'builtin_webox_4k', 'builtin_webox_duboku',
+      'builtin_sample', 'builtin_webox_4k', 'builtin_webox_duboku', 'builtin_webox_destiny', 'builtin_webox_guazi',
     ]);
     expect(builtinVodDescriptors().every(source => source.url === '')).toBe(true);
     expect(resolveVodUpstream({ ...supplied, key: 'builtin_webox_4k' })?.url)

@@ -2,15 +2,16 @@ import { createDecipheriv } from 'node:crypto';
 import type { SourceConfig } from './types';
 
 export function usesBuiltinVod(): boolean {
-  return Boolean(process.env.BUILTIN_VOD_CIPHER || process.env.BUILTIN_VOD_KEY || process.env.BUILTIN_WEBOX_ADAPTER_URL);
+  return Boolean(process.env.BUILTIN_VOD_CIPHER || process.env.BUILTIN_VOD_KEY || process.env.BUILTIN_WEBOX_ADAPTER_URL || process.env.BUILTIN_EXTRA_VOD_CIPHER);
 }
 
-let cached: { cipher: string; key: string; sources: SourceConfig[] } | undefined;
-function readSources(): SourceConfig[] {
-  const cipher = process.env.BUILTIN_VOD_CIPHER || '';
-  const key = process.env.BUILTIN_VOD_KEY || '';
+const cached = new Map<string, { cipher: string; key: string; sources: SourceConfig[] }>();
+function readSources(prefix: 'BUILTIN_VOD' | 'BUILTIN_EXTRA_VOD'): SourceConfig[] {
+  const cipher = process.env[prefix + '_CIPHER'] || '';
+  const key = process.env[prefix + '_KEY'] || '';
   if (!cipher || !/^[a-f0-9]{64}$/i.test(key)) return [];
-  if (cached?.cipher === cipher && cached.key === key) return cached.sources;
+  const previous = cached.get(prefix);
+  if (previous?.cipher === cipher && previous.key === key) return previous.sources;
   try {
     const payload = Buffer.from(cipher, 'base64');
     const decipher = createDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), payload.subarray(0, 12));
@@ -31,11 +32,11 @@ function readSources(): SourceConfig[] {
       ids.add(entry.key);
       sources.push({ key: entry.key, name: entry.name.trim(), url: url.href.replace(/\/+$/, ''), isAdult: entry.isAdult === true });
     }
-    cached = { cipher, key, sources };
+    cached.set(prefix, { cipher, key, sources });
     return sources;
   } catch {
     console.error('[POPMOV] Unable to load encrypted VOD configuration');
-    cached = { cipher, key, sources: [] };
+    cached.set(prefix, { cipher, key, sources: [] });
     return [];
   }
 }
@@ -43,6 +44,8 @@ function readSources(): SourceConfig[] {
 const adapterProviders = [
   { id: '4k', name: '4K影视' },
   { id: 'duboku', name: '独播库' },
+  { id: 'destiny', name: 'Destiny TV' },
+  { id: 'guazi', name: '瓜子' },
 ] as const;
 
 function readWeBoxAdapters(): SourceConfig[] {
@@ -62,9 +65,13 @@ function readWeBoxAdapters(): SourceConfig[] {
 }
 
 function allBuiltinSources() {
-  const managed = readSources();
-  const existing = new Set(managed.map(source => source.key));
-  return [...managed, ...readWeBoxAdapters().filter(source => !existing.has(source.key))];
+  const sources = [...readSources('BUILTIN_VOD'), ...readSources('BUILTIN_EXTRA_VOD'), ...readWeBoxAdapters()];
+  const seen = new Set<string>();
+  return sources.filter(source => {
+    if (seen.has(source.key)) return false;
+    seen.add(source.key);
+    return true;
+  });
 }
 
 export function builtinVodDescriptors(): SourceConfig[] {

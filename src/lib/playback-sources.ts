@@ -2,8 +2,9 @@ import { api } from './client-api';
 import { normalizeTitle } from './cms-parser';
 import { matchingEpisodeIndex, type PlaybackCheck } from './playback-fallback';
 import { isInDisabledSubscription, isSourceDisabled, resolveSource, useAppStore } from './store';
-import type { SearchResultItem, SourceConfig, VideoDetail } from './types';
+import type { SearchResultItem, SourceConfig, VideoDetail, VideoLine } from './types';
 import { isPlayableVodSource } from './utils';
+import { HONGGUO_SOURCE_KEY, HUANGGUO_SOURCE_KEY, shortDramaSourceCategory } from './short-drama';
 
 export type PlaybackSource = {
   source: SourceConfig;
@@ -11,7 +12,10 @@ export type PlaybackSource = {
   title: string;
   detail?: VideoDetail;
   index?: number;
-  check: PlaybackCheck | { status: 'checking' | 'no-episode' | 'no-match' | 'no-detail' };
+  lineId?: string;
+  lineName?: string;
+  url?: string;
+  check: PlaybackCheck | { status: 'checking' | 'no-episode' | 'no-match' | 'no-detail' | 'not-configured' | 'filtered' };
 };
 
 type Lookup = {
@@ -22,6 +26,7 @@ type Lookup = {
   preferred?: { source: SourceConfig; id: string };
   signal: AbortSignal;
   onUpdate: (candidate: PlaybackSource) => void;
+  showUnavailable?: boolean;
 };
 
 function matchTitle(title: string, results: SearchResultItem[]) {
@@ -31,14 +36,31 @@ function matchTitle(title: string, results: SearchResultItem[]) {
     ?? results.find(item => withoutFirstSeason(normalizeTitle(item.name)) === withoutFirstSeason(wanted));
 }
 
-export async function scanPlaybackSources({ title, index, episodeName, episodeNumber, preferred, signal, onUpdate }: Lookup) {
+export async function scanPlaybackSources({ title, index, episodeName, episodeNumber, preferred, signal, onUpdate, showUnavailable }: Lookup) {
   const state = useAppStore.getState();
   const sources = [...new Map([...state.selectedKeys.map(key => resolveSource(state, key)), preferred?.source]
     .filter((source): source is SourceConfig => Boolean(source && isPlayableVodSource(source)
       && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key)
       && (!state.yellowFilter || !source.isAdult)))
     .map(source => [source.key, source])).values()];
-  if (!sources.length) return;
+  const shortDramaSources: SourceConfig[] = [
+    { key: HONGGUO_SOURCE_KEY, name: '红果短剧', url: '' },
+    ...(!state.yellowFilter ? [{ key: HUANGGUO_SOURCE_KEY, name: '黄果短剧', url: '' }] : []),
+  ];
+  if (showUnavailable && state.yellowFilter) {
+    onUpdate({
+      source: { key: HUANGGUO_SOURCE_KEY, name: '黄果短剧', url: '' },
+      id: '', title, check: { status: 'filtered' },
+    });
+  }
+  if (showUnavailable && state.builtinVodOnly) {
+    const inventory = [{ key: 'builtin_lowkey', name: '低调影视' }];
+    for (const source of inventory) {
+      if (!state.envSources.some(item => item.key === source.key)) {
+        onUpdate({ source: { ...source, url: '' }, id: '', title, check: { status: 'not-configured' } });
+      }
+    }
+  }
 
   const pending = new Map<string, Promise<void>>();
   const update = (candidate: PlaybackSource) => { if (!signal.aborted) onUpdate(candidate); };
@@ -47,24 +69,36 @@ export async function scanPlaybackSources({ title, index, episodeName, episodeNu
     const base = { source, id, title: name };
     update({ ...base, check: { status: 'checking' } });
     const work = (async () => {
-      const detail = await api.detail(id, source, AbortSignal.any([signal, AbortSignal.timeout(4500)])).catch(() => undefined);
+      const category = shortDramaSourceCategory(source.key);
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(category ? 7500 : 4500)]);
+      const detail = await (category ? api.shortDramaDetail(category, id, deadline) : api.detail(id, source, deadline)).catch(() => undefined);
       if (signal.aborted) return;
       if (!detail) { update({ ...base, check: { status: 'no-detail' } }); return; }
-      const numberMatch = episodeNumber
-        ? detail.episodeNames?.findIndex(name => new RegExp(`^第0*${episodeNumber}[集期](?:上|$)`).test(name.trim()))
-        : undefined;
-      const selected = episodeNumber && detail.episodeNames?.length
-        ? (numberMatch !== undefined && numberMatch >= 0 ? numberMatch : undefined)
-        : matchingEpisodeIndex(index, episodeName, detail.episodeNames, detail.episodes.length);
-      const url = selected === undefined ? '' : detail.episodes[selected];
-      if (!url) {
-        update({ ...base, detail, check: { status: 'no-episode' } });
-        return;
+      const lines: VideoLine[] = detail.lines?.length
+        ? detail.lines
+        : [{ id: detail.lineId ?? '', name: source.key === HONGGUO_SOURCE_KEY ? '公开线路' : '默认线路', episodes: detail.episodes, episodeNames: detail.episodeNames }];
+      const options = lines.flatMap(line => {
+        const numberMatch = episodeNumber
+          ? line.episodeNames?.findIndex(name => new RegExp(`^第0*${episodeNumber}[集期](?:上|$)`).test(name.trim()))
+          : undefined;
+        const selected = episodeNumber && line.episodeNames?.length
+          ? (numberMatch !== undefined && numberMatch >= 0 ? numberMatch : undefined)
+          : matchingEpisodeIndex(index, episodeName, line.episodeNames, line.episodes.length);
+        const url = selected === undefined ? '' : line.episodes[selected];
+        return url ? [{ ...base, detail, index: selected, url, lineId: line.id, lineName: line.name }] : [];
+      });
+      if (!options.length) { update({ ...base, detail, check: { status: 'no-episode' } }); return; }
+      // Avoid probing every line of large catalogs, but keep the remaining lines selectable.
+      const probeOptions = [...options].sort((a, b) =>
+        Number(b.lineId === detail.lineId) - Number(a.lineId === detail.lineId)
+      ).slice(0, 3);
+      for (const option of showUnavailable ? options : probeOptions) {
+        update({ ...option, check: { status: probeOptions.includes(option) ? 'checking' : 'unknown' } });
       }
-      const found = { ...base, detail, index: selected };
-      update({ ...found, check: { status: 'checking' } });
-      const check = await api.playbackCheck(url, AbortSignal.any([signal, AbortSignal.timeout(4800)]));
-      update({ ...found, check });
+      await Promise.all(probeOptions.map(async option => {
+        const check = await api.playbackCheck(option.url, AbortSignal.any([signal, AbortSignal.timeout(4800)]));
+        update({ ...option, check });
+      }));
     })();
     pending.set(source.key, work);
   };
@@ -78,6 +112,20 @@ export async function scanPlaybackSources({ title, index, episodeName, episodeNu
   if (preferred && sources.some(source => source.key === preferred.source.key)) {
     inspect(preferred.source, preferred.id, title);
   }
+  const shortSearches = shortDramaSources.map(async source => {
+    if (preferred?.source.key === source.key && preferred.id) { inspect(source, preferred.id, title); return; }
+    const category = shortDramaSourceCategory(source.key);
+    if (!category) return;
+    update({ source, id: '', title, check: { status: 'checking' } });
+    try {
+      const response = await api.shortDramaSearch(category, title, AbortSignal.any([signal, AbortSignal.timeout(7500)]));
+      const match = response.items.find(item => normalizeTitle(item.title) === normalizeTitle(title));
+      if (match) inspect(source, match.id, match.title);
+      else update({ source, id: '', title, check: { status: 'no-match' } });
+    } catch {
+      update({ source, id: '', title, check: { status: 'no-detail' } });
+    }
+  });
   const others = sources.filter(source => !pending.has(source.key));
   if (others.length) {
     const result = await api.search(title, others, state.yellowFilter, {
@@ -92,6 +140,7 @@ export async function scanPlaybackSources({ title, index, episodeName, episodeNu
         !result || result.failures.some(item => item.sourceKey === source.key));
     }
   }
+  await Promise.all(shortSearches);
   await Promise.all(pending.values());
 }
 
