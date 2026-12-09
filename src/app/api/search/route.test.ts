@@ -82,6 +82,25 @@ describe('POST /api/search', () => {
     expect(data.failures[0].error).toContain('500');
   });
 
+  it('retries the alternate second-season title and excludes the original season', async () => {
+    const sources = [{ ...SOURCES[0], url: SOURCES[0].url + '/signal-alias' }];
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const keyword = new URL(String(input)).searchParams.get('wd');
+      const original = { vod_id: 1, vod_name: '信号', type_name: '日韩剧' };
+      return new Response(cmsList(keyword === '信号 第二季'
+        ? [original, { vod_id: 2, vod_name: '信号 第二季', type_name: '日韩剧' }]
+        : [original]), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', mock);
+
+    const response = await POST(makeRequest({ wd: '第二個信號', sources }, true));
+    const events = (await response.text()).trim().split('\n').map((line) => JSON.parse(line) as SearchStreamEvent);
+    expect(events.map(event => [event.type, event.list.map(item => item.vodId)]))
+      .toEqual([['source', ['2']], ['done', ['2']]]);
+    expect(mock.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('wd')))
+      .toEqual(['第二個信號', '信号 第二季', '第二个信号']);
+  });
+
   it('精确命中（忽略标点差异）排在最前', async () => {
     mockUpstream();
     const res = await POST(makeRequest({ wd: '测试剧', sources: [SOURCES[0]], filterAdult: true }));

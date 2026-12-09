@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
 import { publicVodSource, resolveVodUpstream, usesBuiltinVod } from '@/lib/builtin-vod';
-import { cmsListUrl, cmsRequestHeaders, filterAdultResults, filterRelevantResults, normalizeTitle, parseSearchList } from '@/lib/cms-parser';
+import { cmsListUrl, cmsRequestHeaders, filterAdultResults, filterRelevantResults, isSameVodTitle, normalizeTitle, parseSearchList, vodAlternateQueries } from '@/lib/cms-parser';
 import { fetchUpstream, getCache, setCache } from '@/lib/fetch-utils';
 import { checkUpstreamAllowed } from '@/lib/ssrf';
 import type { SearchResponse, SearchStreamEvent, SourceConfig, SourceSearchOutcome } from '@/lib/types';
@@ -91,10 +91,10 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
     }, SEARCH_SOURCE_TIMEOUT_MS);
   });
 
-  const fetchPage = async (page: number) => {
-    const api = cmsListUrl(source.url, { wd, pg: String(page) });
+  const fetchPage = async (page: number, keyword = wd, timeoutMs = 8000) => {
+    const api = cmsListUrl(source.url, { wd: keyword, pg: String(page) });
     const res = await fetchUpstream(api, {
-      timeoutMs: 8000,
+      timeoutMs,
       headers: cmsRequestHeaders(),
       signal: controller.signal,
     });
@@ -120,6 +120,15 @@ async function searchSource(source: SourceConfig, wd: string): Promise<SourceSea
         })
       );
       list.push(...extraPages.flat());
+    }
+    if (!list.some(item => isSameVodTitle(item.name, wd))) {
+      const alternateLists = await Promise.all(vodAlternateQueries(wd).map(async keyword => {
+        try {
+          const matches = parseSearchList(await fetchPage(1, keyword, 2500), displaySource);
+          return matches.filter(item => isSameVodTitle(item.name, wd));
+        } catch { return []; }
+      }));
+      list.push(...alternateLists.flat());
     }
     return { sourceKey: source.key, ok: true, list };
   };

@@ -1,5 +1,5 @@
 import { api } from './client-api';
-import { normalizeTitle } from './cms-parser';
+import { isSameVodTitle, normalizeTitle } from './cms-parser';
 import { matchingEpisodeIndex, type PlaybackCheck } from './playback-fallback';
 import { isInDisabledSubscription, isSourceDisabled, resolveSource, useAppStore } from './store';
 import type { SearchResultItem, SourceConfig, VideoDetail, VideoLine } from './types';
@@ -33,6 +33,7 @@ function matchTitle(title: string, results: SearchResultItem[]) {
   const wanted = normalizeTitle(title);
   const withoutFirstSeason = (value: string) => value.replace(/(?:第[1一]季|season1)$/, '');
   return results.find(item => normalizeTitle(item.name) === wanted)
+    ?? results.find(item => isSameVodTitle(item.name, title))
     ?? results.find(item => withoutFirstSeason(normalizeTitle(item.name)) === withoutFirstSeason(wanted));
 }
 

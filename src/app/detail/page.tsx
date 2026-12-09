@@ -14,6 +14,7 @@ import { EmptyState, ErrorState } from '@/components/states';
 import { useAuth } from '@/components/auth';
 import { useAppStore, resolveSource, isSourceDisabled, isInDisabledSubscription } from '@/lib/store';
 import { api } from '@/lib/client-api';
+import { isSameVodTitle } from '@/lib/cms-parser';
 import { cn, isPlayableVodSource } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useToast } from '@/components/toast';
@@ -145,7 +146,7 @@ function useVideoFrames(title: string, episodeUrl?: string, enabled = true) {
       }
       const state = useAppStore.getState();
       const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
-      const matches = episodeUrl ? [] : (sources.length ? (await api.search(title, sources, state.yellowFilter, { signal: controller.signal })).list.filter((item) => normalizeTitle(item.name) === normalizeTitle(title)) : []);
+      const matches = episodeUrl ? [] : (sources.length ? (await api.search(title, sources, state.yellowFilter, { signal: controller.signal })).list.filter((item) => isSameVodTitle(item.name, title)) : []);
       const candidates: ({ url: string } | { item: SearchResultItem; source: SourceConfig })[] = episodeUrl ? [{ url: episodeUrl }] : matches.flatMap((item) => { const source = sources.find((entry) => entry.key === item.sourceKey); return source ? [{ item, source }] : []; });
       for (const candidate of candidates) {
         if (controller.signal.aborted) return;
@@ -382,7 +383,7 @@ function RecommendedEpisodes({ title, cover, count, onPlay }: { title: string; c
       const sources = [...new Set(state.selectedKeys)].map((key) => resolveSource(state, key)).filter((source): source is SourceConfig => !!source && isPlayableVodSource(source) && !isSourceDisabled(state, source.key) && !isInDisabledSubscription(state, source.key));
       if (!sources.length) return null;
       const result = await api.search(title, sources, state.yellowFilter, { signal });
-      for (const match of result.list.filter((item) => normalizeTitle(item.name) === normalizeTitle(title))) {
+      for (const match of result.list.filter((item) => isSameVodTitle(item.name, title))) {
         const source = sources.find((entry) => entry.key === match.sourceKey);
         if (!source) continue;
         try {

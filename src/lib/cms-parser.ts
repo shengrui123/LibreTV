@@ -191,6 +191,25 @@ export function normalizeTitle(s: string): string {
   return s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 }
 
+// Explicit alternate titles for the same season, not fuzzy matches to the original series.
+const SECOND_SIGNAL_TITLES = new Set([
+  '第二个信号', '第二個信號', '第二次信号', '第二次信號',
+  '信号第二季', '信號第二季', '信号第2季', '信號第2季', '信号2', '信號2',
+  'The Second Signal', 'Second Signal', 'Signal Part 2', '두 번째 시그널',
+].map(normalizeTitle));
+
+export function isSameVodTitle(first: string, second: string): boolean {
+  const a = normalizeTitle(first);
+  const b = normalizeTitle(second);
+  return Boolean(a && b && (a === b || (SECOND_SIGNAL_TITLES.has(a) && SECOND_SIGNAL_TITLES.has(b))));
+}
+
+export function vodAlternateQueries(title: string): string[] {
+  const key = normalizeTitle(title);
+  if (!SECOND_SIGNAL_TITLES.has(key)) return [];
+  return ['信号 第二季', '第二个信号'].filter(query => normalizeTitle(query) !== key);
+}
+
 /**
  * 仅将独立数字或明确的「第 N 季」后缀作为季数别名。
  *
@@ -271,6 +290,7 @@ function matchesPrepared(nName: string, query: PreparedQuery): boolean {
 function isRelevantPrepared(name: string, query: PreparedQuery): boolean {
   const nName = normalizeTitle(name);
   if (!nName) return false;
+  if (SECOND_SIGNAL_TITLES.has(query.normalized) && SECOND_SIGNAL_TITLES.has(nName)) return true;
   const titleSeason = parseSeasonSuffix(name, true);
   if (query.season && titleSeason) {
     if (query.season.season !== titleSeason.season) return false;

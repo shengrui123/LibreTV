@@ -7,6 +7,7 @@ import {
   filterRelevantResults,
   isAdultContent,
   isRelevant,
+  isSameVodTitle,
   normalizeTitle,
   parseDetail,
   parseDetailPageHtml,
@@ -272,4 +273,15 @@ it('retains named playback lines without changing the default HLS choice', () =>
   expect(result.lines?.map(line => [line.id, line.name, line.episodeNames?.[0]])).toEqual([
     ['0', '网页', '第1集'], ['2', '高速', '第1集'], ['3', '备用', '第1集'],
   ]);
+});
+
+
+describe('second-season title aliases', () => {
+  it('recognizes the same show across catalogue and upstream names, but not the first season', () => {
+    expect(isSameVodTitle('第二個信號', '信号 第二季')).toBe(true);
+    expect(isSameVodTitle('信号 第二季', '信号')).toBe(false);
+    expect(isSameVodTitle('信号 第二季', '信号 第三季')).toBe(false);
+    expect(isRelevant('第二个信号', '信号 第二季')).toBe(true);
+    expect(isRelevant('信号', '第二个信号')).toBe(false);
+  });
 });
