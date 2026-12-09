@@ -1,9 +1,11 @@
 'use client';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { isShortDramaCategory, SHORT_DRAMA_CATEGORIES } from '@/lib/short-drama';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useQuery } from '@tanstack/react-query';
+import { MetadataSearchResults } from '@/components/metadata-search-results';
 import { Header } from '@/components/header';
 import { HomeHero } from '@/components/home-hero';
 import { buildRecommendationDetailUrl, buildSourceDetailUrl } from '@/lib/detail-url';
@@ -35,6 +37,8 @@ export default function HomePage() {
     </Suspense>
   );
 }
+
+const ShortDramaView = dynamic(() => import('@/components/short-drama-view').then(mod => mod.ShortDramaView));
 
 function HomeContent() {
   const searchParams = useSearchParams();
@@ -179,6 +183,18 @@ function HomeContent() {
     runSearch(item.title);
   };
 
+  if (isShortDramaCategory(browse) && !urlQuery) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Header />
+        <main className="flex-1 w-full max-w-[1680px] mx-auto px-4 sm:px-8 lg:px-12 pt-6 sm:pt-10 pb-10">
+          <h1 className="text-[34px] sm:text-5xl font-extrabold tracking-tight text-content mb-5">{SHORT_DRAMA_CATEGORIES[browse].title}</h1>
+          <ShortDramaView key={browse} category={browse} />
+        </main>
+      </div>
+    );
+  }
+
   // 首页：Apple TV / Netflix 式 Hero + 横向内容行
   if (!searchMode && !browseType) {
     return (
@@ -190,7 +206,7 @@ function HomeContent() {
           {builtinVodOnly === false && customAPIs.length === 0 && envSources.length === 0 && <SetupBanner />}
           <DoubanRow title="今日热门电影" type="movie" tag="热门" ranked href="/?browse=movie" onOpen={openPreview} />
           <DoubanRow title="今日热门剧集" type="tv" tag="热门" ranked href="/?browse=tv" onOpen={openPreview} />
-          <CategoryRow title="按分类浏览" categories={MOVIE_CATEGORIES} />
+          <CategoryRow title="按分类浏览" categories={MOVIE_CATEGORIES} showShortDrama />
           <CategoryRow title="按地区浏览剧集" categories={TV_CATEGORIES} />
           <DoubanRow title="最新上映" type="movie" tag="最新" href="/?browse=movie&tag=%E6%9C%80%E6%96%B0" onOpen={openPreview} />
           <DoubanRow title="热门新剧" type="tv" tag="美剧" feature href="/?browse=tv&tag=%E7%BE%8E%E5%89%A7" onOpen={openPreview} />
@@ -306,9 +322,12 @@ function HomeContent() {
 
         {!urlQuery && <SearchSuggestions onPick={(t) => { setInput(t); runSearch(t); }} />}
 
+        {urlQuery && <MetadataSearchResults query={urlQuery} onOpen={openPreview} />}
+
         {/* 搜索结果 */}
         {urlQuery && (
           <section aria-label="搜索结果" className="mb-10">
+            <h2 className="mb-3 text-xl font-bold">播放资源</h2>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm text-muted">
                 “<span className="text-content">{urlQuery}</span>” 的搜索结果

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { shortDramaCategoryUrl, SHORT_DRAMA_CATEGORIES } from '@/lib/short-drama';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
@@ -468,11 +469,18 @@ export const TV_CATEGORIES: Category[] = [
   { label: '纪录片', sub: 'Docs', type: 'tv', tag: '纪录片', tint: 'from-lime-600/40' },
 ];
 
-export function CategoryRow({ title, categories }: { title: string; categories: Category[] }) {
+export function CategoryRow({ title, categories, showShortDrama = false }: { title: string; categories: Category[]; showShortDrama?: boolean }) {
   return (
     <LazyRow minHeight={170}>
       {(visible) => (
         <Row title={title}>
+          {showShortDrama && (
+            <Link href={shortDramaCategoryUrl('hongguo')} className="poster-lift relative aspect-[16/10] w-[46%] shrink-0 snap-start overflow-hidden rounded-[14px] bg-gradient-to-br from-amber-600 via-orange-900 to-zinc-950 text-white focus-visible:ring-[3px] focus-visible:ring-content sm:w-[30%] md:w-[23%] lg:w-[19%] xl:w-[16%]">
+              <Icon name="play" className="absolute right-3 top-3 size-7 text-white/85" />
+              <span className="absolute bottom-2.5 left-3 font-bold">{SHORT_DRAMA_CATEGORIES.hongguo.title}</span>
+              <div className="glass-rim absolute inset-0 rounded-[inherit]" />
+            </Link>
+          )}
           {categories.map((c) => (
             <CategoryTile key={c.label} c={c} visible={visible} />
           ))}

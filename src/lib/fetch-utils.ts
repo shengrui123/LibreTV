@@ -39,6 +39,7 @@ export interface SafeRedirectOptions {
    * 超时触发即整链失败（内部 controller 已 abort，对齐直播路由原行为）。
    */
   headerTimeoutMs?: number;
+  sameOriginOnly?: boolean;
 }
 
 /** 归一化连接层 SSRF 拦截错误为用户友好提示 */
@@ -68,7 +69,8 @@ export async function fetchWithSafeRedirects(
   init: Omit<RequestInit, 'redirect'> = {},
   options: SafeRedirectOptions = {}
 ): Promise<FetchResult> {
-  const { allowPrivate = false, headerTimeoutMs } = options;
+  const { allowPrivate = false, headerTimeoutMs, sameOriginOnly = false } = options;
+  const origin = sameOriginOnly ? new URL(url).origin : undefined;
   return runWithSSRFProtection({ allowPrivate }, async () => {
     let current = url;
     // headerTimeout 超时即 abort 内部 controller；外部 signal（调用方死线/客户端断开）链入同一 controller
@@ -96,7 +98,12 @@ export async function fetchWithSafeRedirects(
       if (!REDIRECT_STATUSES.has(res.status)) return { res, finalUrl: current };
       const location = res.headers.get('location');
       if (!location) return { res, finalUrl: current };
-      current = new URL(location, current).href;
+      const target = new URL(location, current);
+      await res.body?.cancel();
+      if (origin && (target.origin !== origin || target.username || target.password)) {
+        throw new Error('重定向超出片源网域');
+      }
+      current = target.href;
     }
     throw new Error('重定向次数过多');
   });

@@ -257,7 +257,7 @@ function RecommendationDetail({ item, onBack, playbackSource }: { item: DoubanIt
     },
     enabled: /^\d{1,12}$/.test(item.id), staleTime: 60 * 60_000, retry: false,
   });
-  const tmdb = useTmdbHero(item.id, true);
+  const tmdb = useTmdbHero(item.id, true, item.isTv ? 'tv' : 'movie');
   const [logoFailed, setLogoFailed] = useState(false);
   useEffect(() => setLogoFailed(false), [tmdb.data?.logo]);
   const [stillIndex, setStillIndex] = useState(0);
@@ -289,7 +289,7 @@ function RecommendationDetail({ item, onBack, playbackSource }: { item: DoubanIt
       setRefreshing(false);
     }
   };
-  const heroImages = useCleanBackdrops(item.id.startsWith('tmdb-') ? nativeTmdb.data?.abstract.stills ?? [] : [...(tmdb.data?.backdrops ?? []), ...(tmdbSeries.data?.images ?? [])]);
+  const heroImages = useCleanBackdrops(item.id.startsWith('tmdb-') ? nativeTmdb.data?.abstract.stills ?? [] : [...((item.isTv ? tmdbSeries.data?.images ?? tmdb.data?.backdrops : tmdb.data?.backdrops) ?? []), ...(item.isTv ? [] : tmdbSeries.data?.images ?? [])]);
   const heroIndex = stillIndex % Math.max(heroImages.length, 1);
   useEffect(() => {
     if (heroImages.length < 2) return;
@@ -297,7 +297,8 @@ function RecommendationDetail({ item, onBack, playbackSource }: { item: DoubanIt
     return () => window.clearTimeout(timer);
   }, [stillIndex, heroImages.length]);
   const meta = [item.isTv || a?.episodes ? '剧集' : '电影', a?.types?.join(' / '), a?.year, a?.region, a?.episodes ? `${a.episodes} 集` : a?.duration].filter(Boolean).join(' · ');
-  const rating = a?.rate || item.rating;
+  const rating = nativeTmdb.data?.item.rating || a?.rate || item.rating;
+  const creditScenes = !item.isTv && !a?.episodes && (nativeTmdb.data?.creditScenes ?? tmdb.data?.creditScenes);
   return (
     <article>
       <DetailHero onBack={onBack} stills={heroImages} stillIndex={heroIndex} onSelectStill={setStillIndex}>
@@ -309,6 +310,10 @@ function RecommendationDetail({ item, onBack, playbackSource }: { item: DoubanIt
             </h1>
           ) : <h1 className="hero-title text-4xl sm:text-5xl lg:text-[56px] font-black leading-tight">{item.title}</h1>}
           {abs.isLoading && !a ? <DetailLoadingLines /> : <p className="mt-3 text-sm sm:text-base text-white/85">{meta}</p>}
+          {creditScenes && <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-amber-200/30 bg-black/45 px-2.5 py-1 text-xs font-semibold text-amber-100">
+            <Icon name="film" className="size-3.5" />
+            有彩蛋 · {creditScenes.exact ? '' : '至少 '}{creditScenes.count} 个
+          </span>}
           {a?.intro && <button type="button" onClick={() => setIntroOpen(true)} className="mt-4 block text-left text-sm sm:text-base leading-relaxed text-white/75 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white rounded"><span className="line-clamp-3">{a.intro}</span></button>}
           {(rating || tmdb.data?.score || tmdbSeries.data?.score) && <p className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm font-semibold text-white">{rating && <span className="inline-flex items-center gap-1.5" aria-label={`${item.id.startsWith('tmdb-') ? 'TMDB' : '豆瓣'}评分 ${rating}`}>{item.id.startsWith('tmdb-') ? 'TMDB ' : <Cover url="https://www.douban.com/favicon.ico" alt="" className="w-5 h-5 rounded-sm" />}{rating}</span>}{(tmdbSeries.data?.score || tmdb.data?.score) && <span>TMDB {tmdbSeries.data?.score || tmdb.data?.score}</span>}<span className="text-white/65" title="暂无可靠的烂番茄评分">烂番茄 —</span></p>}
           <div className="mt-6 flex flex-wrap items-center gap-2.5">

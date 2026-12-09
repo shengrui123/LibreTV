@@ -49,6 +49,7 @@ export interface VideoDetail {
 export interface DoubanItem {
   id: string;
   title: string;
+  year?: string;
   cover: string;
   rating?: string;
   isTv?: boolean;

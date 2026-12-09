@@ -1,3 +1,4 @@
+import { movieCreditScenes, type CreditScenes, type MovieKeywords } from './tmdb-credit-scenes';
 import { cleanTmdbBackdrops } from './tmdb-backdrops';
 import { fetchUpstream, getCache, setCache } from './fetch-utils';
 import type { DoubanAbstract, DoubanItem } from './types';
@@ -6,7 +7,7 @@ export interface DetailExtras {
   items: DoubanItem[];
   trailers: { id: string; title: string; cover: string; runtime?: string; embedUrl?: string }[];
 }
-export interface TrendingEntry { item: DoubanItem; abstract: DoubanAbstract; extras?: DetailExtras }
+export interface TrendingEntry { item: DoubanItem; abstract: DoubanAbstract; extras?: DetailExtras; creditScenes?: CreditScenes }
 const image = (path?: string, size = 'original') => path && /^\/[\w-]+\.(jpg|png|webp)$/.test(path) ? `https://image.tmdb.org/t/p/${size}${path}` : '';
 async function get(path: string, extra: Record<string, string> = {}) {
   const token = process.env.TMDB_READ_ACCESS_TOKEN;
@@ -19,11 +20,12 @@ async function get(path: string, extra: Record<string, string> = {}) {
 }
 interface Person { name: string; profile_path?: string; job?: string }
 interface Video { key: string; name: string; site: string; type: string; official?: boolean }
-interface Media { credits?: { cast?: Person[]; crew?: Person[] }; created_by?: Person[]; production_countries?: { iso_3166_1: string; name: string }[]; videos?: { results?: Video[] }; recommendations?: { results?: Media[] }; id: number; media_type?: string; title?: string; name?: string; poster_path?: string; backdrop_path?: string; overview?: string; release_date?: string; first_air_date?: string; vote_average?: number; vote_count?: number; number_of_episodes?: number; runtime?: number; genres?: { name: string }[] }
+interface Media { keywords?: MovieKeywords; adult?: boolean; credits?: { cast?: Person[]; crew?: Person[] }; created_by?: Person[]; production_countries?: { iso_3166_1: string; name: string }[]; videos?: { results?: Video[] }; recommendations?: { results?: Media[] }; id: number; media_type?: string; title?: string; name?: string; poster_path?: string; backdrop_path?: string; overview?: string; release_date?: string; first_air_date?: string; vote_average?: number; vote_count?: number; number_of_episodes?: number; runtime?: number; genres?: { name: string }[] }
 export function trendingEntry(media: Media, type = media.media_type): TrendingEntry | null {
   if (!['movie', 'tv'].includes(type || '') || !Number.isSafeInteger(media.id) || media.id <= 0 || !(media.title || media.name)) return null;
   const id = `tmdb-${type}-${media.id}`;
-  return { item: { id, title: media.title || media.name!, cover: image(media.poster_path, 'w500'), rating: media.vote_count && media.vote_average ? media.vote_average.toFixed(1) : undefined, isTv: type === 'tv' }, abstract: { id, title: media.title || media.name, intro: media.overview, year: (media.release_date || media.first_air_date)?.slice(0, 4), stills: image(media.backdrop_path) ? [image(media.backdrop_path)] : [], types: media.genres?.map((entry) => entry.name), episodes: media.number_of_episodes ? String(media.number_of_episodes) : undefined, duration: media.runtime ? `${media.runtime} 分钟` : undefined } };
+  const year = (media.release_date || media.first_air_date)?.slice(0, 4);
+  return { item: { id, title: media.title || media.name!, cover: image(media.poster_path, 'w500'), year, rating: media.vote_count && media.vote_average ? media.vote_average.toFixed(1) : undefined, isTv: type === 'tv' }, abstract: { id, title: media.title || media.name, intro: media.overview, year, stills: image(media.backdrop_path) ? [image(media.backdrop_path)] : [], types: media.genres?.map((entry) => entry.name), episodes: media.number_of_episodes ? String(media.number_of_episodes) : undefined, duration: media.runtime ? `${media.runtime} 分钟` : undefined } };
 }
 export function enrichTmdbDetail(entry: TrendingEntry, media: Media, type: string): TrendingEntry {
   const crew = media.credits?.crew?.filter((person) => person.job === 'Director') ?? [];
@@ -48,7 +50,7 @@ export async function fetchTrending(id?: string): Promise<TrendingEntry[]> {
   let entries: TrendingEntry[];
   if (id) {
     const [, type, number] = id.split('-');
-    const media = await get(`${type}/${number}`, { append_to_response: 'images,credits,videos,recommendations', include_video_language: 'zh,en,null', include_image_language: 'null' });
+    const media = await get(`${type}/${number}`, { append_to_response: type === 'movie' ? 'images,credits,videos,recommendations,keywords' : 'images,credits,videos,recommendations', include_video_language: 'zh,en,null', include_image_language: 'null' });
     const entry = trendingEntry(media, type);
     if (entry) {
       entry.abstract.stills = cleanTmdbBackdrops(media.images?.backdrops);
@@ -56,6 +58,7 @@ export async function fetchTrending(id?: string): Promise<TrendingEntry[]> {
         try { media.videos = await get(`${type}/${number}/videos`, { language: 'en-US' }); } catch { /* Keep the remaining detail if videos are unavailable. */ }
       }
       enrichTmdbDetail(entry, media, type);
+      if (type === 'movie') entry.creditScenes = movieCreditScenes(media.id, media.keywords);
     }
     entries = entry ? [entry] : [];
   } else {
@@ -63,4 +66,18 @@ export async function fetchTrending(id?: string): Promise<TrendingEntry[]> {
     entries = (data.results as Media[] || []).map((entry) => trendingEntry(entry)).filter((entry): entry is TrendingEntry => !!entry && !!entry.abstract.stills?.length).slice(0, 8);
   }
   setCache(key, entries, 30 * 60_000); return entries;
+}
+
+export async function searchTmdb(title: string): Promise<DoubanItem[]> {
+  const key = 'tmdb-search:' + title.toLowerCase();
+  const cached = getCache<DoubanItem[]>(key);
+  if (cached) return cached;
+
+  const data: { results?: Media[] } = await get('search/multi', { query: title, include_adult: 'false' });
+  const items = (data.results ?? []).flatMap(media => {
+    const item = media.adult ? undefined : trendingEntry(media)?.item;
+    return item ? [item] : [];
+  }).slice(0, 24);
+  setCache(key, items, 10 * 60_000);
+  return items;
 }

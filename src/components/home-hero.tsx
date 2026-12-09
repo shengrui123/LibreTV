@@ -229,7 +229,7 @@ function HeroSlide({
   }, [active, preload]);
   const abs = useAbstract(seen ? item : null);
   const a = abs.data;
-  const tmdb = useTmdbHero(item.id, active || preload);
+  const tmdb = useTmdbHero(item.id, active || preload, item.isTv ? 'tv' : 'movie');
   const [logoFailed, setLogoFailed] = useState(false);
   useEffect(() => setLogoFailed(false), [tmdb.data?.logo]);
   const still = a?.stills?.[0];

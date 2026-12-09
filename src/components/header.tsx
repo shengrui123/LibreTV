@@ -8,6 +8,7 @@ import { ThemeToggle } from './theme';
 import { requestShowDownloadManager } from './download-manager';
 import { Icon, type IconName } from './icon';
 import { SearchHistoryDropdown, useSearchHistory } from './search-history';
+import { shortDramaCategoryUrl } from '@/lib/short-drama';
 import { cn } from '@/lib/utils';
 import { PopmovBrand } from './popmov-brand';
 import { AboutDialog } from './about-dialog';
@@ -263,6 +264,7 @@ function HeaderInner({ showSearch = false, transparent = false, searchPage = fal
               <SideLink href="/" icon="home" active={active === 'home'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>首页</SideLink>
               <SideLink href="/?browse=movie" icon="film" active={active === 'movie'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>电影</SideLink>
               <SideLink href="/?browse=tv" icon="tv" active={active === 'tv'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>剧集</SideLink>
+              <SideLink href={shortDramaCategoryUrl('hongguo')} icon="film" active={searchParams.get('browse') === 'hongguo'} onNavigate={() => setSidebarOpen(false)} tab={sidebarOpen}>红果短剧</SideLink>
             </nav>
             <div className="my-3 mx-2 h-px bg-line" />
             <div className="flex flex-col gap-0.5">

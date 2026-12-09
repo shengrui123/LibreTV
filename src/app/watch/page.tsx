@@ -17,6 +17,7 @@ const PlayerShell = dynamic(() => import('@/components/player-shell').then((m) =
   ),
 });
 import { EmptyState, LoadingState, Spinner } from '@/components/states';
+import { HONGGUO_SOURCE_KEY } from '@/lib/short-drama';
 import { SwitchSourceModal } from '@/components/switch-source';
 import { SkipMarkPanel } from '@/components/skip-mark-panel';
 import { skipMarkKey, validateSegment, type SkipSegment } from '@/lib/skip-marks';
@@ -26,7 +27,7 @@ import { enqueueDownload } from '@/components/download-manager';
 import { Icon } from '@/components/icon';
 import { useAuth } from '@/components/auth';
 import { resolveSource, useAppStore, isSourceDisabled, isInDisabledSubscription, readQuality } from '@/lib/store';
-import type { SourceConfig } from '@/lib/types';
+import type { SourceConfig, VideoDetail } from '@/lib/types';
 import { qualityKey } from '@/lib/quality';
 import {
   clearProgress,
@@ -62,6 +63,8 @@ function AutoResolve() {
   const router = useRouter();
   const { verified } = useAuth();
   const selectedKeys = useAppStore((state) => state.selectedKeys);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const manualSourceRef = useRef(false);
   const [hydrated, setHydrated] = useState(useAppStore.persist.hasHydrated());
   useEffect(() => {
     const unsubscribe = useAppStore.persist.onFinishHydration(() => setHydrated(true));
@@ -114,11 +117,16 @@ function AutoResolve() {
     },
   });
   useEffect(() => {
-    if (!query.data) return;
+    if (!query.data || manualSourceRef.current) return;
     void addSearchHistory(title).catch(() => {});
     router.replace(query.data);
   }, [query.data, router, title]);
-  return <main className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-6"><button className="btn-icon-glass absolute left-4 top-4" aria-label="返回" onClick={() => { if (window.history.length > 1) router.back(); else router.push('/'); }}><Icon name="chevronLeft" className="w-5 h-5" /></button>{query.isError ? <><p role="alert" className="text-center">{query.error instanceof Error ? query.error.message : '查找播放资源失败'}</p><button className="btn-ghost mt-4" onClick={() => void query.refetch()}>重试</button></> : <><Spinner size="lg" /><p role="status" className="mt-4 text-white/70">正在查找播放资源…</p></>}</main>;
+  return <main className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-6"><button className="btn-icon-glass absolute left-4 top-4" aria-label="返回" onClick={() => { if (window.history.length > 1) router.back(); else router.push('/'); }}><Icon name="chevronLeft" className="w-5 h-5" /></button>{query.isError ? <><p role="alert" className="text-center">{query.error instanceof Error ? query.error.message : '查找播放资源失败'}</p><button className="btn-ghost mt-4" onClick={() => void query.refetch()}>重试</button></> : <><Spinner size="lg" /><p role="status" className="mt-4 text-white/70">正在查找播放资源…</p></>}
+    {title && verified && <button type="button" className="btn-ghost mt-4" onClick={() => { manualSourceRef.current = true; setSourcesOpen(true); }}>选择播放源</button>}
+    {sourcesOpen && <SwitchSourceModal currentTitle={title} currentSourceKey={sourceKey} currentVodId={vodId}
+      currentIndex={episodeNumber ? episodeNumber - 1 : index} currentEpisodeName={episodeName || undefined}
+      onClose={() => { setSourcesOpen(false); manualSourceRef.current = false; }} />}
+  </main>;
 }
 
 function WatchContent() {
@@ -166,10 +174,16 @@ function WatchContent() {
   });
 
   // 详情查询：无 id（纯直连链接分享）时跳过
+  const isHongguo = sourceKey === HONGGUO_SOURCE_KEY;
   const detailQuery = useQuery({
     queryKey: ['detail', sourceKey, vodId, source?.url],
-    queryFn: ({ signal }) => api.detail(vodId, source!, signal),
-    enabled: Boolean(source && vodId && verified),
+    queryFn: async ({ signal }): Promise<VideoDetail> => {
+      if (!isHongguo) return api.detail(vodId, source!, signal);
+      const response = await fetch('/api/hongguo?' + new URLSearchParams({ id: vodId }), { signal });
+      if (!response.ok) throw new Error('红果短剧详情暂时无法加载');
+      return response.json();
+    },
+    enabled: Boolean((source || isHongguo) && vodId && verified),
     staleTime: 5 * 60_000,
   });
 
@@ -186,11 +200,11 @@ function WatchContent() {
   }, [episodes, indexParam, directUrl]);
 
   const missingPlaybackReason = !currentUrl && (detailQuery.isError || detailQuery.isSuccess)
-    ? (detailQuery.isError ? '当前资源加载失败' : '当前资源没有可用播放地址')
+    ? (detailQuery.isError ? '当前资源加载失败' : isHongguo ? '红果官网暂无可播放的公开分集' : '当前资源没有可用播放地址')
     : '';
   useEffect(() => {
-    if (verified && missingPlaybackReason) openSwitchSource(missingPlaybackReason);
-  }, [verified, sourceKey, vodId, missingPlaybackReason, openSwitchSource]);
+    if (verified && missingPlaybackReason && !isHongguo) openSwitchSource(missingPlaybackReason);
+  }, [verified, sourceKey, vodId, missingPlaybackReason, isHongguo, openSwitchSource]);
 
   const currentIndex = useMemo(() => {
     if (episodes.length > 0) return Math.min(Math.max(indexParam, 0), episodes.length - 1);
@@ -331,7 +345,7 @@ function WatchContent() {
     );
   }
 
-  if (!source) {
+  if (!source && !isHongguo) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
         <div className="text-center max-w-md">
@@ -357,6 +371,9 @@ function WatchContent() {
         </button>
       </header>
       <main className="relative h-full w-full">
+              {isHongguo && /^\d{1,30}$/.test(vodId) && (
+                <a className="btn-ghost btn-sm absolute bottom-24 right-4 z-10" href={`https://hongguoduanju.com/player/${vodId}`} target="_blank" rel="noopener noreferrer">红果官网</a>
+              )}
               {currentUrl ? (
                 <PlayerShell
                   url={currentUrl}
